@@ -1,0 +1,169 @@
+#include "config_store.h"
+#include "app_config.h"
+#include <Preferences.h>
+#include <cstring>
+
+namespace cfg {
+
+static constexpr uint16_t CONFIG_VERSION = 1;
+
+static Data   g;
+static Preferences prefs;
+static bool   gDirty = false;
+static uint32_t gDirtySince = 0;
+
+static char* copyStr(char* dst, size_t dstLen, const String& src) {
+  strncpy(dst, src.c_str(), dstLen - 1);
+  dst[dstLen - 1] = '\0';
+  return dst;
+}
+
+static void defaults() {
+  memset(&g, 0, sizeof(g));
+  copyStr(g.ssid,     sizeof(g.ssid),     DEF_WIFI_SSID);
+  copyStr(g.pass,     sizeof(g.pass),     DEF_WIFI_PASS);
+  copyStr(g.hostname, sizeof(g.hostname), DEF_HOSTNAME);
+  copyStr(g.apPass,   sizeof(g.apPass),   DEF_AP_PASS);
+  copyStr(g.authUser, sizeof(g.authUser), DEF_AUTH_USER);
+  copyStr(g.authPass, sizeof(g.authPass), DEF_AUTH_PASS);
+
+  g.framesize    = 10;   // FRAMESIZE_VGA
+  g.quality      = 12;
+  g.brightness   = 0;
+  g.contrast     = 0;
+  g.saturation   = 0;
+  g.hmirror      = false;
+  g.vflip        = false;
+  g.ledEnabled   = false;
+  g.ledIntensity = 0;
+}
+
+static void clampValues() {
+  if (g.framesize > 15) g.framesize = 10;
+  if (g.quality   > 63) g.quality   = 12;
+  if (g.brightness < -2) g.brightness = -2;
+  if (g.brightness >  2) g.brightness =  2;
+  if (g.contrast   < -2) g.contrast   = -2;
+  if (g.contrast   >  2) g.contrast   =  2;
+  if (g.saturation < -2) g.saturation = -2;
+  if (g.saturation >  2) g.saturation =  2;
+  if (g.hostname[0] == '\0') copyStr(g.hostname, sizeof(g.hostname), DEF_HOSTNAME);
+  if (g.ssid[0]     == '\0') copyStr(g.ssid,     sizeof(g.ssid),     DEF_WIFI_SSID);
+  if (g.authUser[0] == '\0') copyStr(g.authUser, sizeof(g.authUser), DEF_AUTH_USER);
+  if (g.apPass[0]   == '\0') copyStr(g.apPass,   sizeof(g.apPass),   DEF_AP_PASS);
+}
+
+void begin() {
+  prefs.begin("cam", false);
+  uint16_t v = prefs.getUShort("cfgv", 0);
+
+  if (v != CONFIG_VERSION) {
+    defaults();
+    save();
+    return;
+  }
+
+  copyStr(g.ssid,     sizeof(g.ssid),     prefs.getString("ssid", DEF_WIFI_SSID));
+  copyStr(g.pass,     sizeof(g.pass),     prefs.getString("pass", DEF_WIFI_PASS));
+  copyStr(g.hostname, sizeof(g.hostname), prefs.getString("host", DEF_HOSTNAME));
+  copyStr(g.apPass,   sizeof(g.apPass),   prefs.getString("appass", DEF_AP_PASS));
+  copyStr(g.authUser, sizeof(g.authUser), prefs.getString("auser", DEF_AUTH_USER));
+  copyStr(g.authPass, sizeof(g.authPass), prefs.getString("apass", DEF_AUTH_PASS));
+
+  g.framesize    = prefs.getUChar("fs", 10);
+  g.quality      = prefs.getUChar("q", 12);
+  g.brightness   = prefs.getChar("br", 0);
+  g.contrast     = prefs.getChar("co", 0);
+  g.saturation   = prefs.getChar("sa", 0);
+  g.hmirror      = prefs.getBool("hm", false);
+  g.vflip        = prefs.getBool("vf", false);
+  g.ledEnabled   = prefs.getBool("led", false);
+  g.ledIntensity = prefs.getUChar("ledi", 0);
+
+  clampValues();
+}
+
+Data& get() { return g; }
+
+bool save() {
+  prefs.putUShort("cfgv", CONFIG_VERSION);
+  prefs.putString("ssid", g.ssid);
+  prefs.putString("pass", g.pass);
+  prefs.putString("host", g.hostname);
+  prefs.putString("appass", g.apPass);
+  prefs.putString("auser", g.authUser);
+  prefs.putString("apass", g.authPass);
+  prefs.putUChar("fs", g.framesize);
+  prefs.putUChar("q", g.quality);
+  prefs.putChar("br", g.brightness);
+  prefs.putChar("co", g.contrast);
+  prefs.putChar("sa", g.saturation);
+  prefs.putBool("hm", g.hmirror);
+  prefs.putBool("vf", g.vflip);
+  prefs.putBool("led", g.ledEnabled);
+  prefs.putUChar("ledi", g.ledIntensity);
+  gDirty = false;
+  return true;
+}
+
+void markDirty() {
+  gDirty = true;
+  gDirtySince = millis();
+}
+
+void loop() {
+  if (!gDirty) return;
+  if (millis() - gDirtySince < 3000) return;
+  save();
+}
+
+void factoryReset() {
+  prefs.clear();
+  defaults();
+  save();
+  delay(100);
+  ESP.restart();
+}
+
+const char* versionTag() { return "v1"; }
+
+bool applyVar(const char* var, int value) {
+  if (!var) return false;
+
+  if (!strcmp(var, "framesize")) {
+    if (value < 0 || value > 15) return false;
+    g.framesize = (uint8_t)value;
+  } else if (!strcmp(var, "quality")) {
+    if (value < 0 || value > 63) return false;
+    g.quality = (uint8_t)value;
+  } else if (!strcmp(var, "brightness")) {
+    if (value < -2 || value > 2) return false;
+    g.brightness = (int8_t)value;
+  } else if (!strcmp(var, "contrast")) {
+    if (value < -2 || value > 2) return false;
+    g.contrast = (int8_t)value;
+  } else if (!strcmp(var, "saturation")) {
+    if (value < -2 || value > 2) return false;
+    g.saturation = (int8_t)value;
+  } else if (!strcmp(var, "hmirror")) {
+    if (value != 0 && value != 1) return false;
+    g.hmirror = value;
+  } else if (!strcmp(var, "vflip")) {
+    if (value != 0 && value != 1) return false;
+    g.vflip = value;
+  } else if (!strcmp(var, "led_intensity")) {
+    if (value < 0 || value > 255) return false;
+    g.ledIntensity = (uint8_t)value;
+  } else if (!strcmp(var, "led_enabled")) {
+    if (value != 0 && value != 1) return false;
+    g.ledEnabled = value;
+  } else {
+    return false;
+  }
+
+  gDirty = true;
+  gDirtySince = millis();
+  return true;
+}
+
+}  // namespace cfg

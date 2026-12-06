@@ -1,0 +1,550 @@
+#include "http_server.h"
+#include "app_config.h"
+#include "config_store.h"
+#include "camera_service.h"
+#include "net_wifi.h"
+#include "led.h"
+#include "ui_index.h"
+
+#include <ArduinoJson.h>
+#include <esp_http_server.h>
+#include <esp_system.h>
+#include <esp_random.h>
+#include <cstring>
+
+namespace httpd {
+
+static httpd_handle_t gApi = nullptr;
+static httpd_handle_t gStream = nullptr;
+static char gError[80] = "";
+static char gSid[33] = "";
+static char gCookieHdr[96] = "";
+
+static const char* BOUNDARY = "123456789000000000000987654321";
+static const char* STREAM_CT = "multipart/x-mixed-replace;boundary=123456789000000000000987654321";
+static const char* STREAM_PART = "Content-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n";
+
+// ---------------------------------------------------------------------------
+// Utilidades
+// ---------------------------------------------------------------------------
+static int b64val(char c) {
+  if (c >= 'A' && c <= 'Z') return c - 'A';
+  if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+  if (c >= '0' && c <= '9') return c - '0' + 52;
+  if (c == '+') return 62;
+  if (c == '/') return 63;
+  return -1;
+}
+
+static bool b64decode(const char* in, char* out, size_t outLen) {
+  size_t o = 0;
+  int val = 0, valb = -8;
+  for (const char* p = in; *p; ++p) {
+    if (*p == '=') break;
+    int d = b64val(*p);
+    if (d < 0) continue;
+    val = (val << 6) + d;
+    valb += 6;
+    if (valb >= 0) {
+      if (o + 1 >= outLen) return false;
+      out[o++] = (char)((val >> valb) & 0xFF);
+      valb -= 8;
+    }
+  }
+  out[o] = '\0';
+  return o > 0;
+}
+
+static bool checkBasic(httpd_req_t* req) {
+  char hdr[160];
+  if (httpd_req_get_hdr_value_str(req, "Authorization", hdr, sizeof(hdr)) != ESP_OK) return false;
+  if (strncmp(hdr, "Basic ", 6) != 0) return false;
+
+  char cred[128];
+  if (!b64decode(hdr + 6, cred, sizeof(cred))) return false;
+
+  char* colon = strchr(cred, ':');
+  if (!colon) return false;
+  *colon = '\0';
+
+  return !strcmp(cred, cfg::get().authUser) && !strcmp(colon + 1, cfg::get().authPass);
+}
+
+static bool checkCookie(httpd_req_t* req) {
+  char hdr[256];
+  if (httpd_req_get_hdr_value_str(req, "Cookie", hdr, sizeof(hdr)) != ESP_OK) return false;
+  const char* p = strstr(hdr, "sid=");
+  if (!p) return false;
+  p += 4;
+  return strncmp(p, gSid, strlen(gSid)) == 0;
+}
+
+static bool authorized(httpd_req_t* req) {
+  if (checkCookie(req)) return true;
+  if (checkBasic(req)) {
+    httpd_resp_set_hdr(req, "Set-Cookie", gCookieHdr);
+    return true;
+  }
+  return false;
+}
+
+static esp_err_t deny(httpd_req_t* req) {
+  httpd_resp_set_status(req, "401 Unauthorized");
+  httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"ESP32-CAM\"");
+  httpd_resp_set_type(req, "application/json");
+  return httpd_resp_send(req, "{\"error\":\"unauthorized\"}", 24);
+}
+
+static esp_err_t sendJson(httpd_req_t* req, JsonDocument& doc, int code = 200) {
+  String out;
+  serializeJson(doc, out);
+  httpd_resp_set_status(req, code == 200 ? "200 OK" : (code == 400 ? "400 Bad Request" : "500 Internal Server Error"));
+  httpd_resp_set_type(req, "application/json");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  return httpd_resp_send(req, out.c_str(), out.length());
+}
+
+static esp_err_t badRequest(httpd_req_t* req, const char* msg) {
+  JsonDocument d;
+  d["ok"] = false;
+  d["error"] = msg;
+  return sendJson(req, d, 400);
+}
+
+// Lee el cuerpo completo de la petición (máx. MAX_BODY_LEN).
+static char* readBody(httpd_req_t* req, int* outLen) {
+  int total = req->content_len;
+  if (total <= 0 || total > MAX_BODY_LEN) return nullptr;
+
+  char* buf = (char*)malloc(total + 1);
+  if (!buf) return nullptr;
+
+  int received = 0;
+  while (received < total) {
+    int r = httpd_req_recv(req, buf + received, total - received);
+    if (r <= 0) {
+      free(buf);
+      return nullptr;
+    }
+    received += r;
+  }
+  buf[received] = '\0';
+  *outLen = received;
+  return buf;
+}
+
+// ---------------------------------------------------------------------------
+// JSON de estado
+// ---------------------------------------------------------------------------
+static void addCameraStatus(JsonDocument& d) {
+  cfg::Data& c = cfg::get();
+  sensor_t* s = camera::sensor();
+
+  d["ready"]    = camera::ready();
+  d["pid"]      = s ? (int)s->id.PID : -1;
+  d["frames"]   = camera::totalFrames();
+  d["failures"] = camera::failures();
+  d["error"]    = camera::lastError();
+
+  d["framesize"]  = c.framesize;
+  d["quality"]    = c.quality;
+  d["brightness"] = c.brightness;
+  d["contrast"]   = c.contrast;
+  d["saturation"] = c.saturation;
+  d["hmirror"]    = c.hmirror;
+  d["vflip"]      = c.vflip;
+  d["led_intensity"] = c.ledIntensity;
+  d["led_enabled"]   = c.ledEnabled;
+
+  if (s) {
+    auto& st = s->status;
+    d["special_effect"] = st.special_effect;
+    d["wb_mode"]        = st.wb_mode;
+    d["awb"]            = st.awb;
+    d["awb_gain"]       = st.awb_gain;
+    d["aec"]            = st.aec;
+    d["aec2"]           = st.aec2;
+    d["ae_level"]       = st.ae_level;
+    d["aec_value"]      = st.aec_value;
+    d["agc"]            = st.agc;
+    d["agc_gain"]       = st.agc_gain;
+    d["gainceiling"]    = st.gainceiling;
+    d["bpc"]            = st.bpc;
+    d["wpc"]            = st.wpc;
+    d["raw_gma"]        = st.raw_gma;
+    d["lenc"]           = st.lenc;
+    d["dcw"]            = st.dcw;
+    d["colorbar"]       = st.colorbar;
+  }
+}
+
+static void addSystemStatus(JsonDocument& d) {
+  d["fw"]      = FW_VERSION;
+  d["board"]   = FW_BOARD;
+  d["uptime"]  = millis() / 1000;
+  d["heap"]    = ESP.getFreeHeap();
+  d["psram"]   = ESP.getFreePsram();
+  d["rssi"]    = net::rssi();
+  d["ip"]      = net::ip().toString();
+  d["hostname"] = cfg::get().hostname;
+  d["net"]     = net::stateName();
+  d["retries"] = net::retries();
+  d["clients"] = led::streamClients();
+  d["reset"]   = (int)esp_reset_reason();
+}
+
+static void addConfigJson(JsonDocument& d) {
+  JsonObject o = d["config"].to<JsonObject>();
+  cfg::Data& c = cfg::get();
+  o["ssid"]     = c.ssid;
+  o["hostname"] = c.hostname;
+  o["authUser"] = c.authUser;
+  o["framesize"] = c.framesize;
+  o["quality"]   = c.quality;
+  o["brightness"] = c.brightness;
+  o["contrast"]   = c.contrast;
+  o["saturation"] = c.saturation;
+  o["hmirror"]    = c.hmirror;
+  o["vflip"]      = c.vflip;
+  o["led_intensity"] = c.ledIntensity;
+  o["led_enabled"]   = c.ledEnabled;
+}
+
+// ---------------------------------------------------------------------------
+// Handlers
+// ---------------------------------------------------------------------------
+static esp_err_t indexHandler(httpd_req_t* req) {
+  if (!authorized(req)) return deny(req);
+  httpd_resp_set_type(req, "text/html; charset=utf-8");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+  return httpd_resp_send(req, UI_INDEX_HTML, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t statusHandler(httpd_req_t* req) {
+  if (!authorized(req)) return deny(req);
+  JsonDocument d;
+  addCameraStatus(d);
+  addSystemStatus(d);
+  return sendJson(req, d);
+}
+
+static esp_err_t apiStatusHandler(httpd_req_t* req) {
+  if (!authorized(req)) return deny(req);
+  JsonDocument d;
+  d["ok"] = true;
+  addSystemStatus(d);
+  addCameraStatus(d);
+  addConfigJson(d);
+  return sendJson(req, d);
+}
+
+static esp_err_t apiConfigGet(httpd_req_t* req) {
+  if (!authorized(req)) return deny(req);
+  JsonDocument d;
+  d["ok"] = true;
+  addConfigJson(d);
+  return sendJson(req, d);
+}
+
+static esp_err_t apiConfigPost(httpd_req_t* req) {
+  if (!authorized(req)) return deny(req);
+
+  int len = 0;
+  char* body = readBody(req, &len);
+  if (!body) return badRequest(req, "body invalido o demasiado grande");
+
+  JsonDocument d;
+  DeserializationError err = deserializeJson(d, body);
+  free(body);
+  if (err) return badRequest(req, "json invalido");
+
+  if (!d.is<JsonObject>()) return badRequest(req, "se esperaba un objeto");
+
+  bool reboot = false;
+  cfg::Data& c = cfg::get();
+
+  for (JsonPair kv : d.as<JsonObject>()) {
+    const char* key = kv.key().c_str();
+    JsonVariant v = kv.value();
+
+    if (!strcmp(key, "ssid")) {
+      if (!v.is<const char*>()) return badRequest(req, "ssid invalido");
+      const char* s = v.as<const char*>();
+      if (!s || strlen(s) == 0 || strlen(s) > 32) return badRequest(req, "ssid fuera de rango");
+      strncpy(c.ssid, s, sizeof(c.ssid) - 1);
+      c.ssid[sizeof(c.ssid) - 1] = '\0';
+      reboot = true;
+    } else if (!strcmp(key, "pass")) {
+      if (!v.is<const char*>()) return badRequest(req, "pass invalido");
+      const char* s = v.as<const char*>();
+      if (!s || strlen(s) > 63) return badRequest(req, "pass fuera de rango");
+      strncpy(c.pass, s, sizeof(c.pass) - 1);
+      c.pass[sizeof(c.pass) - 1] = '\0';
+      reboot = true;
+    } else if (!strcmp(key, "hostname")) {
+      if (!v.is<const char*>()) return badRequest(req, "hostname invalido");
+      const char* s = v.as<const char*>();
+      if (!s || strlen(s) == 0 || strlen(s) > 31) return badRequest(req, "hostname fuera de rango");
+      strncpy(c.hostname, s, sizeof(c.hostname) - 1);
+      c.hostname[sizeof(c.hostname) - 1] = '\0';
+      reboot = true;
+    } else if (!strcmp(key, "authUser")) {
+      if (!v.is<const char*>()) return badRequest(req, "authUser invalido");
+      const char* s = v.as<const char*>();
+      if (!s || strlen(s) < 3 || strlen(s) > 31) return badRequest(req, "authUser fuera de rango");
+      strncpy(c.authUser, s, sizeof(c.authUser) - 1);
+      c.authUser[sizeof(c.authUser) - 1] = '\0';
+    } else if (!strcmp(key, "authPass")) {
+      if (!v.is<const char*>()) return badRequest(req, "authPass invalido");
+      const char* s = v.as<const char*>();
+      if (!s || strlen(s) < 4 || strlen(s) > 63) return badRequest(req, "authPass fuera de rango");
+      strncpy(c.authPass, s, sizeof(c.authPass) - 1);
+      c.authPass[sizeof(c.authPass) - 1] = '\0';
+    } else {
+      if (!v.is<int>()) return badRequest(req, "valor no entero");
+      if (!cfg::applyVar(key, v.as<int>())) {
+        if (!camera::applyLiveVar(key, v.as<int>())) {
+          return badRequest(req, "variable o valor no valido");
+        }
+      }
+    }
+  }
+
+  camera::applyConfig();
+  led::setIntensity(c.ledIntensity);
+  led::setEnabled(c.ledEnabled);
+  cfg::markDirty();
+
+  JsonDocument r;
+  r["ok"] = true;
+  r["reboot_required"] = reboot;
+  return sendJson(req, r);
+}
+
+static esp_err_t captureHandler(httpd_req_t* req) {
+  if (!authorized(req)) return deny(req);
+
+  camera_fb_t* fb = camera::acquire();
+  if (!fb) {
+    JsonDocument d;
+    d["ok"] = false;
+    d["error"] = "captura fallida";
+    return sendJson(req, d, 500);
+  }
+
+  httpd_resp_set_type(req, "image/jpeg");
+  httpd_resp_set_hdr(req, "Content-Disposition", "inline; filename=capture.jpg");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+
+  esp_err_t res = httpd_resp_send(req, (const char*)fb->buf, fb->len);
+  camera::release(fb);
+  return res;
+}
+
+static esp_err_t controlHandler(httpd_req_t* req) {
+  if (!authorized(req)) return deny(req);
+
+  size_t qlen = httpd_req_get_url_query_len(req) + 1;
+  if (qlen <= 1 || qlen > 128) return badRequest(req, "query invalida");
+
+  char query[128];
+  if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK) {
+    return badRequest(req, "query invalida");
+  }
+
+  char var[24], val[16];
+  if (httpd_query_key_value(query, "var", var, sizeof(var)) != ESP_OK ||
+      httpd_query_key_value(query, "val", val, sizeof(val)) != ESP_OK) {
+    return badRequest(req, "faltan var o val");
+  }
+
+  int value = atoi(val);
+  if (!cfg::applyVar(var, value)) {
+    if (!camera::applyLiveVar(var, value)) {
+      return badRequest(req, "variable o valor no valido");
+    }
+  } else {
+    camera::applyConfig();
+    led::setIntensity(cfg::get().ledIntensity);
+    led::setEnabled(cfg::get().ledEnabled);
+    cfg::markDirty();
+  }
+
+  JsonDocument d;
+  d["ok"] = true;
+  d["var"] = var;
+  d["val"] = value;
+  return sendJson(req, d);
+}
+
+static esp_err_t apiSnapshot(httpd_req_t* req) {
+  return captureHandler(req);
+}
+
+static esp_err_t apiReboot(httpd_req_t* req) {
+  if (!authorized(req)) return deny(req);
+  JsonDocument d;
+  d["ok"] = true;
+  d["msg"] = "reiniciando";
+  esp_err_t res = sendJson(req, d);
+  delay(200);
+  ESP.restart();
+  return res;
+}
+
+static esp_err_t apiFactoryReset(httpd_req_t* req) {
+  if (!authorized(req)) return deny(req);
+  JsonDocument d;
+  d["ok"] = true;
+  d["msg"] = "reset de fabrica";
+  esp_err_t res = sendJson(req, d);
+  delay(200);
+  cfg::factoryReset();
+  return res;
+}
+
+static esp_err_t healthzHandler(httpd_req_t* req) {
+  JsonDocument d;
+  d["status"] = camera::ready() ? "ok" : "degraded";
+  d["uptime"] = millis() / 1000;
+  d["camera"] = camera::ready();
+  return sendJson(req, d);
+}
+
+static esp_err_t streamHandler(httpd_req_t* req) {
+  if (!authorized(req)) return deny(req);
+
+  if (led::streamClients() >= MAX_STREAM_CLIENTS) {
+    httpd_resp_set_status(req, "503 Service Unavailable");
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, "{\"error\":\"too many clients\"}", 27);
+  }
+
+  esp_err_t res = httpd_resp_set_type(req, STREAM_CT);
+  if (res != ESP_OK) return res;
+
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  httpd_resp_set_hdr(req, "X-Framerate", "20");
+
+  led::streamStarted();
+
+  char part[96];
+  uint32_t last = 0;
+
+  while (true) {
+    camera_fb_t* fb = camera::acquire();
+    if (!fb) {
+      vTaskDelay(pdMS_TO_TICKS(50));
+      continue;
+    }
+
+    if (fb->format != PIXFORMAT_JPEG) {
+      camera::release(fb);
+      vTaskDelay(pdMS_TO_TICKS(50));
+      continue;
+    }
+
+    res = httpd_resp_send_chunk(req, "\r\n--", 4);
+    if (res == ESP_OK) res = httpd_resp_send_chunk(req, BOUNDARY, strlen(BOUNDARY));
+    if (res == ESP_OK) res = httpd_resp_send_chunk(req, "\r\n", 2);
+    if (res == ESP_OK) {
+      size_t hlen = snprintf(part, sizeof(part), STREAM_PART, (unsigned)fb->len);
+      res = httpd_resp_send_chunk(req, part, hlen);
+    }
+    if (res == ESP_OK) res = httpd_resp_send_chunk(req, (const char*)fb->buf, fb->len);
+
+    camera::release(fb);
+
+    if (res != ESP_OK) break;
+
+    // límite suave de 20 fps por cliente
+    uint32_t now = millis();
+    uint32_t delta = now - last;
+    if (last && delta < 50) vTaskDelay(pdMS_TO_TICKS(50 - delta));
+    last = millis();
+  }
+
+  led::streamEnded();
+  return res;
+}
+
+// ---------------------------------------------------------------------------
+// Registro
+// ---------------------------------------------------------------------------
+static void addRoute(httpd_handle_t h, const char* uri, httpd_method_t method,
+                     esp_err_t (*fn)(httpd_req_t*)) {
+  httpd_uri_t u;
+  memset(&u, 0, sizeof(u));
+  u.uri = uri;
+  u.method = method;
+  u.handler = fn;
+  u.user_ctx = nullptr;
+  httpd_register_uri_handler(h, &u);
+}
+
+bool begin() {
+  if (gApi && gStream) return true;
+
+  // token de sesión (cookie compartida entre puertos)
+  if (gSid[0] == '\0') {
+    uint32_t a = esp_random(), b = esp_random();
+    snprintf(gSid, sizeof(gSid), "%08x%08x", (unsigned)a, (unsigned)b);
+    snprintf(gCookieHdr, sizeof(gCookieHdr),
+             "sid=%s; Path=/; HttpOnly; SameSite=Strict", gSid);
+  }
+
+  if (!gApi) {
+    httpd_config_t cfgApi = HTTPD_DEFAULT_CONFIG();
+    cfgApi.server_port        = HTTP_PORT;
+    cfgApi.max_uri_handlers   = 16;
+    cfgApi.max_open_sockets   = 5;
+    cfgApi.lru_purge_enable   = true;
+    cfgApi.stack_size         = 8192;
+
+    if (httpd_start(&gApi, &cfgApi) != ESP_OK) {
+      snprintf(gError, sizeof(gError), "httpd API no arranca");
+      Serial.printf("[http] %s\n", gError);
+      gApi = nullptr;
+      return false;
+    }
+
+    addRoute(gApi, "/",                    HTTP_GET,  indexHandler);
+    addRoute(gApi, "/status",              HTTP_GET,  statusHandler);
+    addRoute(gApi, "/capture",             HTTP_GET,  captureHandler);
+    addRoute(gApi, "/control",             HTTP_GET,  controlHandler);
+    addRoute(gApi, "/healthz",             HTTP_GET,  healthzHandler);
+    addRoute(gApi, "/api/v1/status",       HTTP_GET,  apiStatusHandler);
+    addRoute(gApi, "/api/v1/config",       HTTP_GET,  apiConfigGet);
+    addRoute(gApi, "/api/v1/config",       HTTP_POST, apiConfigPost);
+    addRoute(gApi, "/api/v1/snapshot",     HTTP_GET,  apiSnapshot);
+    addRoute(gApi, "/api/v1/reboot",       HTTP_POST, apiReboot);
+    addRoute(gApi, "/api/v1/factory-reset",HTTP_POST, apiFactoryReset);
+  }
+
+  if (!gStream) {
+    httpd_config_t cfgStream = HTTPD_DEFAULT_CONFIG();
+    cfgStream.server_port      = STREAM_PORT;
+    cfgStream.ctrl_port        = HTTP_PORT + 1000;
+    cfgStream.max_uri_handlers = 2;
+    cfgStream.max_open_sockets = 4;
+    cfgStream.lru_purge_enable = true;
+    cfgStream.stack_size       = 8192;
+
+    if (httpd_start(&gStream, &cfgStream) != ESP_OK) {
+      snprintf(gError, sizeof(gError), "httpd stream no arranca");
+      Serial.printf("[http] %s\n", gError);
+      gStream = nullptr;
+      return false;
+    }
+    addRoute(gStream, "/stream", HTTP_GET, streamHandler);
+  }
+
+  Serial.printf("[http] API :%d  stream :%d\n", HTTP_PORT, STREAM_PORT);
+  return true;
+}
+
+bool started() { return gApi != nullptr && gStream != nullptr; }
+void loop() {}
+const char* lastError() { return gError; }
+
+}  // namespace httpd
