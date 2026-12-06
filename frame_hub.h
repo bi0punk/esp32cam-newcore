@@ -1,0 +1,36 @@
+#pragma once
+#include <Arduino.h>
+
+namespace hub {
+
+// ids: 0 reservado para snapshot; 1..MAX_CLIENTES para streams
+static constexpr int SNAPSHOT_ID = 0;
+static constexpr int MAX_CLIENTS = 3;
+
+void begin();
+
+int  subscribe();          // devuelve id o -1
+void unsubscribe(int id);
+
+bool take(int id, uint32_t timeoutMs);   // espera frame y bloquea el buffer
+void release(int id);                     // libera el buffer
+bool takeLatest(uint32_t timeoutMs);      // snapshot
+void invalidateSnapshot();
+
+const uint8_t* data(int id);
+size_t size(int id);
+uint32_t seq(int id);
+
+uint32_t published();
+uint32_t lastPublishMs();
+int      activeClients();
+
+struct Stats {
+  uint32_t published;
+  uint32_t drops;
+  uint16_t clients;
+  uint16_t fps;
+};
+Stats stats();
+
+}  // namespace hub

@@ -2,6 +2,7 @@
 #include "app_config.h"
 #include "config_store.h"
 #include "led.h"
+#include "frame_hub.h"
 #include <cstring>
 
 namespace camera {
@@ -180,10 +181,28 @@ bool applyLiveVar(const char* var, int value) {
 void loop() {
   if (!gReady) return;
 
-  // Si hay clientes de stream, los frames ya demuestran que la cámara vive.
-  if (led::streamClients() > 0) {
-    gFailures = 0;
-    gLastCheck = millis();
+  // Con streams activos, el productor del hub ya está capturando:
+  // usamos sus publicaciones como prueba de vida.
+  if (hub::activeClients() > 0) {
+    static uint32_t seen = 0;
+    uint32_t p = hub::published();
+    if (p != seen) {
+      seen = p;
+      gFailures = 0;
+      gLastCheck = millis();
+      return;
+    }
+    if (millis() - gLastCheck > 10000) {
+      gLastCheck = millis();
+      gFailures++;
+      if (gFailures >= 3) {
+        Serial.println("[cam] sin frames del productor, reinicializando");
+        gReady = false;
+        esp_camera_deinit();
+        delay(100);
+        begin();
+      }
+    }
     return;
   }
 

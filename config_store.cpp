@@ -28,7 +28,8 @@ static void defaults() {
   copyStr(g.authPass, sizeof(g.authPass), DEF_AUTH_PASS);
 
   g.framesize    = 10;   // FRAMESIZE_VGA
-  g.quality      = 12;
+  g.quality      = 14;
+  g.fps          = 15;
   g.brightness   = 0;
   g.contrast     = 0;
   g.saturation   = 0;
@@ -41,7 +42,8 @@ static void defaults() {
 
 static void clampValues() {
   if (g.framesize > 15) g.framesize = 10;
-  if (g.quality   > 63) g.quality   = 12;
+  if (g.quality   > 63) g.quality   = 14;
+  if (g.fps < 1 || g.fps > 25) g.fps = 15;
   if (g.brightness < -2) g.brightness = -2;
   if (g.brightness >  2) g.brightness =  2;
   if (g.contrast   < -2) g.contrast   = -2;
@@ -72,7 +74,8 @@ void begin() {
   copyStr(g.authPass, sizeof(g.authPass), prefs.getString("apass", DEF_AUTH_PASS));
 
   g.framesize    = prefs.getUChar("fs", 10);
-  g.quality      = prefs.getUChar("q", 12);
+  g.quality      = prefs.getUChar("q", 14);
+  g.fps          = prefs.getUChar("fps", 15);
   g.brightness   = prefs.getChar("br", 0);
   g.contrast     = prefs.getChar("co", 0);
   g.saturation   = prefs.getChar("sa", 0);
@@ -97,6 +100,7 @@ bool save() {
   prefs.putString("apass", g.authPass);
   prefs.putUChar("fs", g.framesize);
   prefs.putUChar("q", g.quality);
+  prefs.putUChar("fps", g.fps);
   prefs.putChar("br", g.brightness);
   prefs.putChar("co", g.contrast);
   prefs.putChar("sa", g.saturation);
@@ -139,6 +143,9 @@ bool applyVar(const char* var, int value) {
   } else if (!strcmp(var, "quality")) {
     if (value < 0 || value > 63) return false;
     g.quality = (uint8_t)value;
+  } else if (!strcmp(var, "fps")) {
+    if (value < 1 || value > 25) return false;
+    g.fps = (uint8_t)value;
   } else if (!strcmp(var, "brightness")) {
     if (value < -2 || value > 2) return false;
     g.brightness = (int8_t)value;

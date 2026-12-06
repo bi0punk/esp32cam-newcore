@@ -4,6 +4,7 @@
 #include "led.h"
 #include "net_wifi.h"
 #include "http_server.h"
+#include "frame_hub.h"
 #include "console.h"
 #include "ota.h"
 
@@ -28,6 +29,8 @@ void setup() {
 
   bool camOk = camera::begin();
   Serial.printf("[cam] %s\n", camOk ? "inicializada" : camera::lastError());
+
+  hub::begin();
 
   led::begin();   // después de la cámara: comparte periférico LEDC
   console::begin();
