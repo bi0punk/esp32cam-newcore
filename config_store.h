@@ -1,0 +1,43 @@
+#pragma once
+#include <Arduino.h>
+
+namespace cfg {
+
+struct Data {
+  // Red
+  char ssid[33];
+  char pass[64];
+  char hostname[32];
+  char apPass[64];
+
+  // Autenticación HTTP
+  char authUser[32];
+  char authPass[64];
+
+  // Cámara
+  uint8_t framesize;    // framesize_t
+  uint8_t quality;      // 0..63
+  int8_t  brightness;   // -2..2
+  int8_t  contrast;     // -2..2
+  int8_t  saturation;   // -2..2
+  bool    hmirror;
+  bool    vflip;
+
+  // LED flash
+  bool    ledEnabled;
+  uint8_t ledIntensity; // 0..255
+};
+
+void      begin();
+Data&     get();
+bool      save();
+void      markDirty();       // guarda de forma diferida (evita desgaste de NVS)
+void      loop();            // persiste si hay cambios y pasó el debounce
+void      factoryReset();
+const char* versionTag();   // etiqueta de la versión de configuración
+
+// Aplica un valor con validación. Devuelve false si la variable no existe
+// o el valor está fuera de rango.
+bool applyVar(const char* var, int value);
+
+}  // namespace cfg

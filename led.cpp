@@ -1,0 +1,72 @@
+#include "led.h"
+#include "app_config.h"
+#include "config_store.h"
+#include <atomic>
+
+namespace led {
+
+static std::atomic<int>  gClients{0};
+static std::atomic<bool> gManual{false};
+static bool              gReady = false;
+static uint32_t          gManualSince = 0;
+
+static constexpr uint32_t MANUAL_SAFETY_MS = 5UL * 60UL * 1000UL;
+
+void begin() {
+  ledcAttach(LED_GPIO_NUM, 5000, 8);
+  gClients = 0;
+  gManual  = cfg::get().ledEnabled;
+  gManualSince = millis();
+  gReady = true;
+  apply();
+}
+
+void apply() {
+  if (!gReady) return;
+  cfg::Data& c = cfg::get();
+  bool on = (gManual.load() || gClients.load() > 0);
+  int duty = 0;
+  if (on && c.ledIntensity > 0) {
+    duty = c.ledIntensity;
+  }
+  ledcWrite(LED_GPIO_NUM, duty);
+}
+
+void setIntensity(uint8_t v) {
+  cfg::get().ledIntensity = v;
+  apply();
+}
+
+void setEnabled(bool on) {
+  gManual = on;
+  gManualSince = millis();
+  cfg::get().ledEnabled = on;
+  apply();
+}
+
+void streamStarted() {
+  gClients++;
+  apply();
+}
+
+void streamEnded() {
+  int n = gClients.load();
+  if (n > 0) gClients = n - 1;
+  apply();
+}
+
+int  streamClients() { return gClients.load(); }
+bool isOn()          { return gManual.load() || gClients.load() > 0; }
+
+void loop() {
+  if (gManual.load() && cfg::get().ledIntensity > 0) {
+    if (millis() - gManualSince > MANUAL_SAFETY_MS) {
+      Serial.println("[led] apagado automático tras 5 min");
+      setEnabled(false);
+      cfg::get().ledEnabled = false;
+      cfg::save();
+    }
+  }
+}
+
+}  // namespace led

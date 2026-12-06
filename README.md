@@ -1,0 +1,121 @@
+# ESP32-CAM · firmware v2
+
+Reescritura modular del firmware de la AI Thinker ESP32-CAM (OV2640, 4 MB flash, 4 MB PSRAM).
+Estado actual: **F0 + F1 completadas** (núcleo robusto, WiFi con portal, autenticación, API v1).
+La v1 sigue intacta en `/home/drbash/esp32cam` como respaldo.
+
+## Qué incluye esta versión
+
+- **Arranque sin bucles**: si la cámara falla no reinicia; sirve diagnóstico por web y serie.
+- **WiFi no bloqueante** con reintentos y **portal cautivo** si no conecta
+  (red `ESP32CAM-XXXX`, WPA2 `esp32cam`, web en `http://192.168.4.1`).
+- **mDNS** `esp32cam.local` (requiere `avahi` en el PC).
+- **Autenticación HTTP Basic** en UI, API, captura y stream, con cookie de sesión
+  compartida entre puertos (el `<img>` del stream no vuelve a pedir credenciales).
+- **API v1** con validación estricta y respuestas 400 en vez de 500.
+- **Sin endpoints de depuración** (`/reg`, `/greg`, `/xclk`, `/pll`, `/bmp` eliminados).
+- **Cámara**: VGA, 2 framebuffers en PSRAM (`GRAB_LATEST`), *fallback* a DRAM,
+  health-check cada 30 s y auto-reinicio tras 3 fallos.
+- **LED flash** con contador de clientes y apagado de seguridad a los 5 minutos.
+- **Consola serie** de recuperación (WiFi, hostname, credenciales, reset).
+- **Configuración persistente** en NVS (guardado diferido para no desgastar la flash).
+
+## Uso
+
+```
+UI:        http://<ip>/            usuario admin / clave esp32cam
+Stream:    http://<ip>:81/stream
+Captura:   http://<ip>/capture
+Estado:    http://<ip>/status          (compatibilidad v1)
+API:       http://<ip>/api/v1/status
+Salud:     http://<ip>/healthz         (sin auth, mínimo)
+```
+
+MJPEG en reproductor externo:
+
+```bash
+ffplay -fflags nobuffer -flags low_delay -framedrop \
+  -headers "Authorization: Basic YWRtaW46ZXNwMzJjYW0=" \
+  http://192.168.1.15:81/stream
+```
+
+## API v1
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/api/v1/status` | estado del sistema + cámara + configuración |
+| GET | `/api/v1/config` | configuración actual (sin secretos) |
+| POST | `/api/v1/config` | actualización parcial JSON, validada |
+| GET | `/api/v1/snapshot` | JPEG instantáneo |
+| POST | `/api/v1/reboot` | reiniciar |
+| POST | `/api/v1/factory-reset` | reset de fábrica |
+| GET | `/stream` (:81) | MJPEG multipart |
+
+Ejemplo:
+
+```bash
+curl -u admin:esp32cam -H 'Content-Type: application/json' \
+     -d '{"framesize":10,"quality":14}' \
+     http://192.168.1.15/api/v1/config
+```
+
+## Consola serie (115200)
+
+```
+status                  estado general
+wifi <ssid> <pass>      guardar red y reiniciar
+host <nombre>           cambiar hostname
+auth <usuario> <clave>  cambiar credenciales HTTP
+reboot                  reiniciar
+reset si                reset de fábrica
+```
+
+## Compilar y flashear
+
+```bash
+cd ~/esp32cam-v2
+./build.sh              # compila y regenera la UI
+./build.sh flash        # compila y flashea a 115200
+./verify.sh <ip>        # pruebas funcionales (auth, captura, stream)
+```
+
+Flasheo manual:
+
+```bash
+esptool --port /dev/ttyUSB0 --baud 115200 \
+  write_flash 0x0 build/esp32cam-v2.ino.merged.bin
+```
+
+> A 460800 el enlace CH340 de esta placa falla de forma intermitente: usar **115200**.
+
+## Estructura
+
+```
+esp32cam-v2.ino     arranque y orquestación
+app_config.h        versión, pines, límites, valores por defecto
+config_store.*      configuración en NVS + validación + guardado diferido
+net_wifi.*          WiFi no bloqueante, mDNS y portal cautivo
+camera_service.*    init/probe/fallback, ajustes de sensor, health-check
+http_server.*       API/UI (:80), stream (:81), auth, validación
+led.*               LED flash con refcount y seguridad
+console.*           consola serie de recuperación
+web/index.html      UI (se embebe en ui_index.h con tools/gen_ui.py)
+tools/gen_ui.py     generador del HTML embebido
+```
+
+## Limitaciones conocidas (siguiente fase)
+
+- **Reparto de frames entre varios clientes**: con 3 streams simultáneos alguno puede
+  quedarse sin frame (F3, FrameHub).
+- **Sin OTA** todavía: partición `huge_app` y flasheo por USB (F2).
+- **Sin TLS**: Basic auth viaja en claro; pensado para LAN de confianza (v3).
+- Sin MQTT/Home Assistant ni detección de movimiento (F6/F7).
+- La UI es una base funcional; el rediseño completo llega en F5.
+
+## Rollback a v1
+
+```bash
+cd ~/esp32cam
+esptool --port /dev/ttyUSB0 --baud 115200 \
+  write_flash 0x0 build/esp32cam.ino.merged.bin
+```
