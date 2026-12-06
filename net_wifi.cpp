@@ -5,6 +5,7 @@
 #include <ESPmDNS.h>
 #include <WebServer.h>
 #include <DNSServer.h>
+#include <esp_wifi.h>
 
 namespace net {
 
@@ -122,6 +123,7 @@ static void startPortal() {
 static void onConnected() {
   gState = State::Connected;
   gRetries = 0;
+  WiFi.setSleep(false);   // el driver puede reactivarlo al reconectar
   Serial.printf("[net] conectado IP=%s RSSI=%d dBm\n",
                 WiFi.localIP().toString().c_str(), WiFi.RSSI());
 
@@ -202,6 +204,16 @@ const char* stateName() {
 
 IPAddress ip() { return connected() ? WiFi.localIP() : WiFi.softAPIP(); }
 int rssi() { return connected() ? WiFi.RSSI() : 0; }
+int channel() { return connected() ? WiFi.channel() : 0; }
+
+const char* phy() {
+  wifi_ap_record_t ap;
+  if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK) return "?";
+  if (ap.phy_11n) return "11n";
+  if (ap.phy_11g) return "11g";
+  if (ap.phy_11b) return "11b";
+  return "?";
+}
 String apSsid() { return apName(); }
 int retries() { return gRetries; }
 

@@ -111,6 +111,9 @@ footer{margin-top:16px;font-size:11px;color:var(--mu);text-align:center}
     <label>Calidad JPEG <span id="qv">–</span></label>
     <input type="range" id="quality" min="4" max="40" step="1">
 
+    <label>FPS objetivo <span id="fpsv">20</span></label>
+    <input type="range" id="fps" min="1" max="25" step="1">
+
     <div class="row">
       <span style="font-size:13px">LED flash</span>
       <label class="switch"><input type="checkbox" id="led"><span class="slider"></span></label>
@@ -176,6 +179,9 @@ async function refresh(){
     if (document.activeElement !== $('#quality')) {
       $('#quality').value = s.config.quality; $('#qv').textContent = s.config.quality;
     }
+    if (document.activeElement !== $('#fps')) {
+      $('#fps').value = s.config.fps; $('#fpsv').textContent = s.config.fps;
+    }
     $('#led').checked = !!s.config.led_enabled;
     $('#ledi').value = s.config.led_intensity; $('#lv').textContent = s.config.led_intensity;
   } catch(e) {
@@ -193,6 +199,8 @@ function startStream(){
 $('#framesize').onchange = e => setVar({framesize:+e.target.value});
 $('#quality').oninput = e => { $('#qv').textContent = e.target.value; };
 $('#quality').onchange = e => setVar({quality:+e.target.value});
+$('#fps').oninput = e => { $('#fpsv').textContent = e.target.value; };
+$('#fps').onchange = e => setVar({fps:+e.target.value});
 $('#led').onchange = e => setVar({led_enabled: e.target.checked ? 1 : 0});
 $('#ledi').oninput = e => { $('#lv').textContent = e.target.value; };
 $('#ledi').onchange = e => setVar({led_intensity:+e.target.value});

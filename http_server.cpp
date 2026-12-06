@@ -4,6 +4,7 @@
 #include "camera_service.h"
 #include "net_wifi.h"
 #include "led.h"
+#include "frame_hub.h"
 #include "ui_index.h"
 
 #include <ArduinoJson.h>
@@ -11,6 +12,7 @@
 #include <esp_system.h>
 #include <esp_random.h>
 #include <Update.h>
+#include <sys/socket.h>
 #include <esp_ota_ops.h>
 #include <cstring>
 
@@ -188,6 +190,8 @@ static void addSystemStatus(JsonDocument& d) {
   d["heap"]    = ESP.getFreeHeap();
   d["psram"]   = ESP.getFreePsram();
   d["rssi"]    = net::rssi();
+  d["phy"]     = net::phy();
+  d["channel"] = net::channel();
   d["ip"]      = net::ip().toString();
   d["hostname"] = cfg::get().hostname;
   d["net"]     = net::stateName();
@@ -213,6 +217,7 @@ static void addConfigJson(JsonDocument& d) {
   o["authUser"] = c.authUser;
   o["framesize"] = c.framesize;
   o["quality"]   = c.quality;
+  o["fps"]       = c.fps;
   o["brightness"] = c.brightness;
   o["contrast"]   = c.contrast;
   o["saturation"] = c.saturation;
@@ -249,6 +254,14 @@ static esp_err_t apiStatusHandler(httpd_req_t* req) {
   addSystemStatus(d);
   fillCameraStatus(d["camera"].to<JsonObject>());
   addConfigJson(d);
+
+  hub::Stats st = hub::stats();
+  JsonObject h = d["hub"].to<JsonObject>();
+  h["fps"]       = st.fps;
+  h["published"] = st.published;
+  h["drops"]     = st.drops;
+  h["clients"]   = st.clients;
+  h["target"]    = cfg::get().fps;
   return sendJson(req, d);
 }
 
@@ -325,6 +338,7 @@ static esp_err_t apiConfigPost(httpd_req_t* req) {
   }
 
   camera::applyConfig();
+  hub::invalidateSnapshot();
   led::setIntensity(c.ledIntensity);
   led::setEnabled(c.ledEnabled);
   cfg::markDirty();
@@ -338,6 +352,22 @@ static esp_err_t apiConfigPost(httpd_req_t* req) {
 static esp_err_t captureHandler(httpd_req_t* req) {
   if (!authorized(req)) return deny(req);
 
+  // 1) Instantáneo desde el hub solo si hay stream activo y el frame es fresco.
+  bool fresh = hub::activeClients() > 0 &&
+               hub::lastPublishMs() > 0 &&
+               (millis() - hub::lastPublishMs() < 1500);
+  if (fresh && hub::takeLatest(50)) {
+    size_t len = hub::size(hub::SNAPSHOT_ID);
+    const uint8_t* d = hub::data(hub::SNAPSHOT_ID);
+    httpd_resp_set_type(req, "image/jpeg");
+    httpd_resp_set_hdr(req, "Content-Disposition", "inline; filename=capture.jpg");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t res = httpd_resp_send(req, (const char*)d, len);
+    hub::release(hub::SNAPSHOT_ID);
+    return res;
+  }
+
+  // 2) Sin stream: captura directa.
   camera_fb_t* fb = camera::acquire();
   if (!fb) {
     JsonDocument d;
@@ -349,7 +379,6 @@ static esp_err_t captureHandler(httpd_req_t* req) {
   httpd_resp_set_type(req, "image/jpeg");
   httpd_resp_set_hdr(req, "Content-Disposition", "inline; filename=capture.jpg");
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-
   esp_err_t res = httpd_resp_send(req, (const char*)fb->buf, fb->len);
   camera::release(fb);
   return res;
@@ -379,6 +408,7 @@ static esp_err_t controlHandler(httpd_req_t* req) {
     }
   } else {
     camera::applyConfig();
+    hub::invalidateSnapshot();
     led::setIntensity(cfg::get().ledIntensity);
     led::setEnabled(cfg::get().ledEnabled);
     cfg::markDirty();
@@ -480,61 +510,104 @@ static esp_err_t healthzHandler(httpd_req_t* req) {
   return sendJson(req, d);
 }
 
+struct StreamCtx {
+  httpd_req_t* req;
+  int          id;
+};
+
+static void streamTask(void* arg) {
+  StreamCtx* ctx = (StreamCtx*)arg;
+  httpd_req_t* req = ctx->req;
+  int id = ctx->id;
+
+  char part[96];
+  esp_err_t res = ESP_OK;
+
+  while (true) {
+    if (!hub::take(id, 1000)) {
+      if (!net::connected()) break;
+      continue;
+    }
+
+    const uint8_t* d = hub::data(id);
+    size_t len = hub::size(id);
+
+    int hlen = snprintf(part, sizeof(part),
+      "\r\n--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n",
+      BOUNDARY, (unsigned)len);
+    res = httpd_resp_send_chunk(req, part, hlen);
+    if (res == ESP_OK) res = httpd_resp_send_chunk(req, (const char*)d, len);
+
+    hub::release(id);
+    if (res != ESP_OK) break;
+
+    // Detección temprana de cliente desconectado.
+    int fd = httpd_req_to_sockfd(req);
+    if (fd >= 0) {
+      char tmp;
+      int r = recv(fd, &tmp, 1, MSG_DONTWAIT);
+      if (r == 0) break;
+    }
+  }
+
+  led::streamEnded();
+  hub::unsubscribe(id);
+  httpd_req_async_handler_complete(req);
+  free(ctx);
+  vTaskDelete(nullptr);
+}
+
 static esp_err_t streamHandler(httpd_req_t* req) {
   if (!authorized(req)) return deny(req);
 
-  if (led::streamClients() >= MAX_STREAM_CLIENTS) {
+  if (hub::activeClients() >= hub::MAX_CLIENTS) {
     httpd_resp_set_status(req, "503 Service Unavailable");
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, "{\"error\":\"too many clients\"}", 27);
   }
 
-  esp_err_t res = httpd_resp_set_type(req, STREAM_CT);
-  if (res != ESP_OK) return res;
+  int id = hub::subscribe();
+  if (id < 0) {
+    httpd_resp_set_status(req, "503 Service Unavailable");
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, "{\"error\":\"no slots\"}", 17);
+  }
 
+  esp_err_t res = httpd_resp_set_type(req, STREAM_CT);
+  if (res != ESP_OK) {
+    hub::unsubscribe(id);
+    return res;
+  }
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-  httpd_resp_set_hdr(req, "X-Framerate", "20");
+  httpd_resp_set_hdr(req, "X-Framerate", "25");
+
+  // Handler asíncrono: libera el hilo del servidor para admitir más clientes.
+  httpd_req_t* copy = nullptr;
+  if (httpd_req_async_handler_begin(req, &copy) != ESP_OK || copy == nullptr) {
+    hub::unsubscribe(id);
+    return ESP_FAIL;
+  }
+
+  StreamCtx* ctx = (StreamCtx*)malloc(sizeof(StreamCtx));
+  if (!ctx) {
+    httpd_req_async_handler_complete(copy);
+    hub::unsubscribe(id);
+    return ESP_FAIL;
+  }
+  ctx->req = copy;
+  ctx->id  = id;
 
   led::streamStarted();
 
-  char part[96];
-  uint32_t last = 0;
-
-  while (true) {
-    camera_fb_t* fb = camera::acquire();
-    if (!fb) {
-      vTaskDelay(pdMS_TO_TICKS(50));
-      continue;
-    }
-
-    if (fb->format != PIXFORMAT_JPEG) {
-      camera::release(fb);
-      vTaskDelay(pdMS_TO_TICKS(50));
-      continue;
-    }
-
-    res = httpd_resp_send_chunk(req, "\r\n--", 4);
-    if (res == ESP_OK) res = httpd_resp_send_chunk(req, BOUNDARY, strlen(BOUNDARY));
-    if (res == ESP_OK) res = httpd_resp_send_chunk(req, "\r\n", 2);
-    if (res == ESP_OK) {
-      size_t hlen = snprintf(part, sizeof(part), STREAM_PART, (unsigned)fb->len);
-      res = httpd_resp_send_chunk(req, part, hlen);
-    }
-    if (res == ESP_OK) res = httpd_resp_send_chunk(req, (const char*)fb->buf, fb->len);
-
-    camera::release(fb);
-
-    if (res != ESP_OK) break;
-
-    // límite suave de 20 fps por cliente
-    uint32_t now = millis();
-    uint32_t delta = now - last;
-    if (last && delta < 50) vTaskDelay(pdMS_TO_TICKS(50 - delta));
-    last = millis();
+  if (xTaskCreatePinnedToCore(streamTask, "mjpeg", 8192, ctx, 5, nullptr, 1) != pdPASS) {
+    led::streamEnded();
+    hub::unsubscribe(id);
+    httpd_req_async_handler_complete(copy);
+    free(ctx);
+    return ESP_FAIL;
   }
 
-  led::streamEnded();
-  return res;
+  return ESP_OK;
 }
 
 // ---------------------------------------------------------------------------

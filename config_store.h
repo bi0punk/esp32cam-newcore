@@ -17,6 +17,7 @@ struct Data {
   // Cámara
   uint8_t framesize;    // framesize_t
   uint8_t quality;      // 0..63
+  uint8_t fps;          // 1..25 (stream)
   int8_t  brightness;   // -2..2
   int8_t  contrast;     // -2..2
   int8_t  saturation;   // -2..2

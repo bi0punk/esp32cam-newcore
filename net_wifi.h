@@ -13,6 +13,8 @@ State  state();
 const char* stateName();
 IPAddress ip();
 int    rssi();
+const char* phy();
+int    channel();
 String apSsid();
 int    retries();
 

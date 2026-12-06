@@ -16,9 +16,26 @@ La v1 sigue intacta en `/home/drbash/esp32cam` como respaldo.
 - **Sin endpoints de depuración** (`/reg`, `/greg`, `/xclk`, `/pll`, `/bmp` eliminados).
 - **Cámara**: VGA, 2 framebuffers en PSRAM (`GRAB_LATEST`), *fallback* a DRAM,
   health-check cada 30 s y auto-reinicio tras 3 fallos.
+- **FrameHub**: un productor único copia el último JPEG a cada cliente (hasta 3),
+  con descarte de frames para clientes lentos, *handlers* asíncronos (varios streams
+  simultáneos) y `/capture` servido desde el último frame.
 - **LED flash** con contador de clientes y apagado de seguridad a los 5 minutos.
 - **Consola serie** de recuperación (WiFi, hostname, credenciales, reset).
 - **Configuración persistente** en NVS (guardado diferido para no desgastar la flash).
+
+## Rendimiento medido
+
+| Prueba | Resultado |
+|---|---|
+| 1 stream VGA (q14, 15 fps objetivo) | ~14 fps, ~350 KB/s |
+| 3 streams simultáneos QVGA | 11 / 12,6 / 9,2 fps por cliente |
+| 3 streams simultáneos VGA | ~4 fps por cliente (enlace saturado) |
+| `/capture` con 3 streams | ~110 ms (instantáneo del hub) |
+| 4º cliente | HTTP 503 limpio |
+| Enlace | 802.11n, canal 6, RSSI −64…−72 dBm, ~2,4–3 Mbps |
+
+> El límite práctico es el enlace WiFi, no la CPU. Para varios espectadores usa
+> QVGA (320×240) o baja `fps`; para uno solo, VGA se ve bastante mejor.
 
 ## Uso
 
@@ -128,11 +145,12 @@ tools/gen_ui.py     generador del HTML embebido
 
 ## Limitaciones conocidas (siguiente fase)
 
-- **Reparto de frames entre varios clientes**: con 3 streams simultáneos alguno puede
-  quedarse sin frame (F3, FrameHub).
+- **Ancho de banda**: el enlace WiFi limita el total a ~2,5 Mbps; con 3 clientes VGA
+  el reparto es justo pero a ~4 fps. Para 3 clientes, usar QVGA.
 - **Sin TLS**: Basic auth viaja en claro; pensado para LAN de confianza (v3).
 - **ArduinoOTA experimental** (desactivado por defecto); OTA web es la vía soportada.
 - Sin MQTT/Home Assistant ni detección de movimiento (F6/F7).
+- La UI aún no expone el estado del hub (fps/drops); llega en F5.
 - La UI es una base funcional; el rediseño completo llega en F5.
 
 ## Rollback a v1
