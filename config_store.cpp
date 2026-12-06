@@ -36,6 +36,7 @@ static void defaults() {
   g.vflip        = false;
   g.ledEnabled   = false;
   g.ledIntensity = 0;
+  g.otaArduino   = false;
 }
 
 static void clampValues() {
@@ -79,6 +80,7 @@ void begin() {
   g.vflip        = prefs.getBool("vf", false);
   g.ledEnabled   = prefs.getBool("led", false);
   g.ledIntensity = prefs.getUChar("ledi", 0);
+  g.otaArduino   = prefs.getBool("otaa", false);
 
   clampValues();
 }
@@ -102,6 +104,7 @@ bool save() {
   prefs.putBool("vf", g.vflip);
   prefs.putBool("led", g.ledEnabled);
   prefs.putUChar("ledi", g.ledIntensity);
+  prefs.putBool("otaa", g.otaArduino);
   gDirty = false;
   return true;
 }
@@ -157,6 +160,9 @@ bool applyVar(const char* var, int value) {
   } else if (!strcmp(var, "led_enabled")) {
     if (value != 0 && value != 1) return false;
     g.ledEnabled = value;
+  } else if (!strcmp(var, "otaArduino")) {
+    if (value != 0 && value != 1) return false;
+    g.otaArduino = value;
   } else {
     return false;
   }

@@ -70,6 +70,29 @@ reboot                  reiniciar
 reset si                reset de fábrica
 ```
 
+## OTA (actualización por red)
+
+- Partición `min_spiffs`: **1,9 MB** por ranura (`app0`/`app1`) + 128 KB SPIFFS.
+  La app ocupa ~1,18 MB, por lo que hay margen.
+- **OTA web** (soportado): sube el `.bin` de la app desde la UI o con `ota.sh`.
+- El firmware se escribe en la ranura inactiva y se reinicia; si la subida falla,
+  la versión en ejecución no se toca.
+
+```bash
+./ota.sh build/esp32cam-v2.ino.bin 192.168.1.15
+```
+
+- **ArduinoOTA** (`espota.py`/IDE): implementado pero **experimental** y desactivado
+  por defecto. Activar con `{"otaArduino":1}` y reiniciar. En esta placa la
+  autenticación resultó intermitente; usa OTA web como vía principal.
+- Rollback: `release/v2.0.0-dev.bin` está en el repo para volver por OTA.
+
+## Migración desde v1 (una sola vez por USB)
+
+```bash
+./build.sh flash    # escribe bootloader+tabla+app; conserva NVS y configuración
+```
+
 ## Compilar y flashear
 
 ```bash
@@ -107,8 +130,8 @@ tools/gen_ui.py     generador del HTML embebido
 
 - **Reparto de frames entre varios clientes**: con 3 streams simultáneos alguno puede
   quedarse sin frame (F3, FrameHub).
-- **Sin OTA** todavía: partición `huge_app` y flasheo por USB (F2).
 - **Sin TLS**: Basic auth viaja en claro; pensado para LAN de confianza (v3).
+- **ArduinoOTA experimental** (desactivado por defecto); OTA web es la vía soportada.
 - Sin MQTT/Home Assistant ni detección de movimiento (F6/F7).
 - La UI es una base funcional; el rediseño completo llega en F5.
 

@@ -5,6 +5,7 @@
 #include "net_wifi.h"
 #include "http_server.h"
 #include "console.h"
+#include "ota.h"
 
 #include <esp_system.h>
 
@@ -45,6 +46,11 @@ void loop() {
         Serial.printf("[http] error: %s\n", httpd::lastError());
       }
     }
+  }
+
+  if (cfg::get().otaArduino && net::connected()) {
+    if (!ota::started()) ota::begin();
+    ota::loop();
   }
 
   camera::loop();

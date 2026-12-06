@@ -26,6 +26,9 @@ struct Data {
   // LED flash
   bool    ledEnabled;
   uint8_t ledIntensity; // 0..255
+
+  // OTA por ArduinoOTA (experimental, desactivado por defecto)
+  bool    otaArduino;
 };
 
 void      begin();
