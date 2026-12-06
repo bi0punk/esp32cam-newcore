@@ -10,6 +10,8 @@
 #include <esp_http_server.h>
 #include <esp_system.h>
 #include <esp_random.h>
+#include <Update.h>
+#include <esp_ota_ops.h>
 #include <cstring>
 
 namespace httpd {
@@ -136,51 +138,52 @@ static char* readBody(httpd_req_t* req, int* outLen) {
 // ---------------------------------------------------------------------------
 // JSON de estado
 // ---------------------------------------------------------------------------
-static void addCameraStatus(JsonDocument& d) {
+static void fillCameraStatus(JsonObject o) {
   cfg::Data& c = cfg::get();
   sensor_t* s = camera::sensor();
 
-  d["ready"]    = camera::ready();
-  d["pid"]      = s ? (int)s->id.PID : -1;
-  d["frames"]   = camera::totalFrames();
-  d["failures"] = camera::failures();
-  d["error"]    = camera::lastError();
+  o["ready"]    = camera::ready();
+  o["pid"]      = s ? (int)s->id.PID : -1;
+  o["frames"]   = camera::totalFrames();
+  o["failures"] = camera::failures();
+  o["error"]    = camera::lastError();
 
-  d["framesize"]  = c.framesize;
-  d["quality"]    = c.quality;
-  d["brightness"] = c.brightness;
-  d["contrast"]   = c.contrast;
-  d["saturation"] = c.saturation;
-  d["hmirror"]    = c.hmirror;
-  d["vflip"]      = c.vflip;
-  d["led_intensity"] = c.ledIntensity;
-  d["led_enabled"]   = c.ledEnabled;
+  o["framesize"]  = c.framesize;
+  o["quality"]    = c.quality;
+  o["brightness"] = c.brightness;
+  o["contrast"]   = c.contrast;
+  o["saturation"] = c.saturation;
+  o["hmirror"]    = c.hmirror;
+  o["vflip"]      = c.vflip;
+  o["led_intensity"] = c.ledIntensity;
+  o["led_enabled"]   = c.ledEnabled;
 
   if (s) {
     auto& st = s->status;
-    d["special_effect"] = st.special_effect;
-    d["wb_mode"]        = st.wb_mode;
-    d["awb"]            = st.awb;
-    d["awb_gain"]       = st.awb_gain;
-    d["aec"]            = st.aec;
-    d["aec2"]           = st.aec2;
-    d["ae_level"]       = st.ae_level;
-    d["aec_value"]      = st.aec_value;
-    d["agc"]            = st.agc;
-    d["agc_gain"]       = st.agc_gain;
-    d["gainceiling"]    = st.gainceiling;
-    d["bpc"]            = st.bpc;
-    d["wpc"]            = st.wpc;
-    d["raw_gma"]        = st.raw_gma;
-    d["lenc"]           = st.lenc;
-    d["dcw"]            = st.dcw;
-    d["colorbar"]       = st.colorbar;
+    o["special_effect"] = st.special_effect;
+    o["wb_mode"]        = st.wb_mode;
+    o["awb"]            = st.awb;
+    o["awb_gain"]       = st.awb_gain;
+    o["aec"]            = st.aec;
+    o["aec2"]           = st.aec2;
+    o["ae_level"]       = st.ae_level;
+    o["aec_value"]      = st.aec_value;
+    o["agc"]            = st.agc;
+    o["agc_gain"]       = st.agc_gain;
+    o["gainceiling"]    = st.gainceiling;
+    o["bpc"]            = st.bpc;
+    o["wpc"]            = st.wpc;
+    o["raw_gma"]        = st.raw_gma;
+    o["lenc"]           = st.lenc;
+    o["dcw"]            = st.dcw;
+    o["colorbar"]       = st.colorbar;
   }
 }
 
 static void addSystemStatus(JsonDocument& d) {
   d["fw"]      = FW_VERSION;
   d["board"]   = FW_BOARD;
+  d["build"]   = __DATE__ " " __TIME__;
   d["uptime"]  = millis() / 1000;
   d["heap"]    = ESP.getFreeHeap();
   d["psram"]   = ESP.getFreePsram();
@@ -191,6 +194,15 @@ static void addSystemStatus(JsonDocument& d) {
   d["retries"] = net::retries();
   d["clients"] = led::streamClients();
   d["reset"]   = (int)esp_reset_reason();
+
+  JsonObject ota = d["ota"].to<JsonObject>();
+  ota["max"]    = 1966080;
+  ota["sketch"] = ESP.getSketchSize();
+  ota["free"]   = ESP.getFreeSketchSpace();
+  const esp_partition_t* run = esp_ota_get_running_partition();
+  ota["running"] = run ? run->label : "?";
+  const esp_partition_t* next = esp_ota_get_next_update_partition(nullptr);
+  ota["next"] = next ? next->label : "?";
 }
 
 static void addConfigJson(JsonDocument& d) {
@@ -208,6 +220,7 @@ static void addConfigJson(JsonDocument& d) {
   o["vflip"]      = c.vflip;
   o["led_intensity"] = c.ledIntensity;
   o["led_enabled"]   = c.ledEnabled;
+  o["otaArduino"]    = c.otaArduino;
 }
 
 // ---------------------------------------------------------------------------
@@ -223,7 +236,8 @@ static esp_err_t indexHandler(httpd_req_t* req) {
 static esp_err_t statusHandler(httpd_req_t* req) {
   if (!authorized(req)) return deny(req);
   JsonDocument d;
-  addCameraStatus(d);
+  JsonObject o = d.to<JsonObject>();
+  fillCameraStatus(o);
   addSystemStatus(d);
   return sendJson(req, d);
 }
@@ -233,7 +247,7 @@ static esp_err_t apiStatusHandler(httpd_req_t* req) {
   JsonDocument d;
   d["ok"] = true;
   addSystemStatus(d);
-  addCameraStatus(d);
+  fillCameraStatus(d["camera"].to<JsonObject>());
   addConfigJson(d);
   return sendJson(req, d);
 }
@@ -403,6 +417,61 @@ static esp_err_t apiFactoryReset(httpd_req_t* req) {
   return res;
 }
 
+static esp_err_t apiOtaPost(httpd_req_t* req) {
+  if (!authorized(req)) return deny(req);
+
+  int total = req->content_len;
+  if (total <= 0) return badRequest(req, "content-length requerido");
+  if (total > 1966080) return badRequest(req, "firmware demasiado grande");
+
+  Serial.printf("[ota] recibiendo %d bytes\n", total);
+  if (!Update.begin(total)) {
+    JsonDocument d;
+    d["ok"] = false;
+    d["error"] = Update.errorString();
+    return sendJson(req, d, 500);
+  }
+
+  uint8_t buf[1024];
+  int written = 0;
+  bool failed = false;
+
+  while (written < total) {
+    size_t want = (size_t)(total - written);
+    if (want > sizeof(buf)) want = sizeof(buf);
+    int r = httpd_req_recv(req, (char*)buf, want);
+    if (r <= 0) { failed = true; break; }
+    if (Update.write(buf, r) != (size_t)r) { failed = true; break; }
+    written += r;
+  }
+
+  if (failed || written != total) {
+    Update.abort();
+    JsonDocument d;
+    d["ok"] = false;
+    d["error"] = "transferencia incompleta";
+    d["written"] = written;
+    return sendJson(req, d, 500);
+  }
+
+  if (!Update.end(true)) {
+    JsonDocument d;
+    d["ok"] = false;
+    d["error"] = Update.errorString();
+    return sendJson(req, d, 500);
+  }
+
+  Serial.printf("[ota] firmware escrito (%d bytes), reiniciando\n", written);
+  JsonDocument d;
+  d["ok"] = true;
+  d["written"] = written;
+  d["msg"] = "actualizado, reiniciando";
+  esp_err_t res = sendJson(req, d);
+  delay(500);
+  ESP.restart();
+  return res;
+}
+
 static esp_err_t healthzHandler(httpd_req_t* req) {
   JsonDocument d;
   d["status"] = camera::ready() ? "ok" : "degraded";
@@ -517,6 +586,7 @@ bool begin() {
     addRoute(gApi, "/api/v1/config",       HTTP_GET,  apiConfigGet);
     addRoute(gApi, "/api/v1/config",       HTTP_POST, apiConfigPost);
     addRoute(gApi, "/api/v1/snapshot",     HTTP_GET,  apiSnapshot);
+    addRoute(gApi, "/api/v1/ota",          HTTP_POST, apiOtaPost);
     addRoute(gApi, "/api/v1/reboot",       HTTP_POST, apiReboot);
     addRoute(gApi, "/api/v1/factory-reset",HTTP_POST, apiFactoryReset);
   }
