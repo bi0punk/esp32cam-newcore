@@ -21,6 +21,9 @@ La v1 sigue intacta en `/home/drbash/esp32cam` como respaldo.
   simultáneos) y `/capture` servido desde el último frame.
 - **LED flash** con contador de clientes y apagado de seguridad a los 5 minutos.
 - **Consola serie** de recuperación (WiFi, hostname, credenciales, reset).
+- **Observabilidad**: `/healthz`, `/api/v1/metrics` (Prometheus), `/api/v1/logs`
+  (ring de 60 líneas en RAM), contador de arranques, motivo de reinicio y heap mínimo.
+- **Watchdog**: TWDT de 30 s sobre el bucle principal y el productor de frames.
 - **Configuración persistente** en NVS (guardado diferido para no desgastar la flash).
 
 ## Rendimiento medido
@@ -66,6 +69,8 @@ ffplay -fflags nobuffer -flags low_delay -framedrop \
 | GET | `/api/v1/snapshot` | JPEG instantáneo |
 | POST | `/api/v1/reboot` | reiniciar |
 | POST | `/api/v1/factory-reset` | reset de fábrica |
+| GET | `/api/v1/metrics` | métricas Prometheus |
+| GET | `/api/v1/logs?lines=N` | últimas líneas de log (máx. 60) |
 | GET | `/stream` (:81) | MJPEG multipart |
 
 Ejemplo:
@@ -75,6 +80,17 @@ curl -u admin:esp32cam -H 'Content-Type: application/json' \
      -d '{"framesize":10,"quality":14}' \
      http://192.168.1.15/api/v1/config
 ```
+
+## Observabilidad
+
+```bash
+curl -u admin:esp32cam http://<ip>/api/v1/metrics
+curl -u admin:esp32cam 'http://<ip>/api/v1/logs?lines=40'
+```
+
+Métricas: uptime, heap libre/mínimo, PSRAM, RSSI, estado de cámara, frames,
+fallos, fps del hub, publicados, drops, clientes, motivo de reinicio y arranques.
+La UI incluye un panel "Sistema" con uptime, reset, heap mínimo y visor de logs.
 
 ## Consola serie (115200)
 

@@ -5,6 +5,7 @@
 #include "net_wifi.h"
 #include "led.h"
 #include "frame_hub.h"
+#include "log.h"
 #include "ui_index.h"
 
 #include <ArduinoJson.h>
@@ -15,6 +16,7 @@
 #include <sys/socket.h>
 #include <esp_ota_ops.h>
 #include <cstring>
+#include "log.h"
 
 namespace httpd {
 
@@ -182,6 +184,23 @@ static void fillCameraStatus(JsonObject o) {
   }
 }
 
+static const char* resetReasonStr(int r) {
+  switch (r) {
+    case 0:  return "desconocido";
+    case 1:  return "poweron";
+    case 2:  return "externo";
+    case 3:  return "software";
+    case 4:  return "panic";
+    case 5:  return "int_wdt";
+    case 6:  return "task_wdt";
+    case 7:  return "wdt";
+    case 8:  return "deepsleep";
+    case 9:  return "brownout";
+    case 10: return "sdio";
+    default: return "otro";
+  }
+}
+
 static void addSystemStatus(JsonDocument& d) {
   d["fw"]      = FW_VERSION;
   d["board"]   = FW_BOARD;
@@ -197,7 +216,11 @@ static void addSystemStatus(JsonDocument& d) {
   d["net"]     = net::stateName();
   d["retries"] = net::retries();
   d["clients"] = led::streamClients();
-  d["reset"]   = (int)esp_reset_reason();
+  d["reset"]     = (int)esp_reset_reason();
+  d["reset_str"] = resetReasonStr((int)esp_reset_reason());
+  d["boots"]     = cfg::boots();
+  d["heap_min"]  = ESP.getMinFreeHeap();
+  d["heap_max_alloc"] = ESP.getMaxAllocHeap();
 
   JsonObject ota = d["ota"].to<JsonObject>();
   ota["max"]    = 1966080;
@@ -454,7 +477,7 @@ static esp_err_t apiOtaPost(httpd_req_t* req) {
   if (total <= 0) return badRequest(req, "content-length requerido");
   if (total > 1966080) return badRequest(req, "firmware demasiado grande");
 
-  Serial.printf("[ota] recibiendo %d bytes\n", total);
+  LOGF("[ota] recibiendo %d bytes\n", total);
   if (!Update.begin(total)) {
     JsonDocument d;
     d["ok"] = false;
@@ -491,7 +514,7 @@ static esp_err_t apiOtaPost(httpd_req_t* req) {
     return sendJson(req, d, 500);
   }
 
-  Serial.printf("[ota] firmware escrito (%d bytes), reiniciando\n", written);
+  LOGF("[ota] firmware escrito (%d bytes), reiniciando\n", written);
   JsonDocument d;
   d["ok"] = true;
   d["written"] = written;
@@ -500,6 +523,72 @@ static esp_err_t apiOtaPost(httpd_req_t* req) {
   delay(500);
   ESP.restart();
   return res;
+}
+
+
+static esp_err_t metricsHandler(httpd_req_t* req) {
+  if (!authorized(req)) return deny(req);
+
+  hub::Stats h = hub::stats();
+  char buf[1400];
+  int n = snprintf(buf, sizeof(buf),
+    "# HELP esp32cam_uptime_seconds Tiempo desde el arranque\n"
+    "# TYPE esp32cam_uptime_seconds gauge\n"
+    "esp32cam_uptime_seconds %lu\n"
+    "esp32cam_boot_count %u\n"
+    "# HELP esp32cam_heap_free_bytes Heap libre\n"
+    "# TYPE esp32cam_heap_free_bytes gauge\n"
+    "esp32cam_heap_free_bytes %u\n"
+    "esp32cam_heap_min_free_bytes %u\n"
+    "esp32cam_psram_free_bytes %u\n"
+    "esp32cam_rssi_dbm %d\n"
+    "esp32cam_camera_ready %d\n"
+    "esp32cam_camera_frames_total %lu\n"
+    "esp32cam_camera_failures %d\n"
+    "esp32cam_hub_fps %u\n"
+    "esp32cam_hub_published_total %lu\n"
+    "esp32cam_hub_drops_total %lu\n"
+    "esp32cam_hub_clients %u\n"
+    "esp32cam_stream_clients %d\n"
+    "esp32cam_reset_reason %d\n",
+    (unsigned long)(millis() / 1000), cfg::boots(),
+    (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
+    (unsigned)ESP.getFreePsram(), net::rssi(),
+    camera::ready() ? 1 : 0, (unsigned long)camera::totalFrames(),
+    camera::failures(), h.fps, (unsigned long)h.published,
+    (unsigned long)h.drops, h.clients, led::streamClients(),
+    (int)esp_reset_reason());
+
+  httpd_resp_set_type(req, "text/plain; version=0.0.4");
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  return httpd_resp_send(req, buf, n);
+}
+
+static esp_err_t logsHandler(httpd_req_t* req) {
+  if (!authorized(req)) return deny(req);
+
+  int want = 50;
+  size_t qlen = httpd_req_get_url_query_len(req) + 1;
+  if (qlen > 1 && qlen < 64) {
+    char q[64], v[8];
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) == ESP_OK &&
+        httpd_query_key_value(q, "lines", v, sizeof(v)) == ESP_OK) {
+      int n = atoi(v);
+      if (n > 0 && n <= LOG_LINES) want = n;
+    }
+  }
+
+  int total = logbuf::count();
+  int start = total > want ? total - want : 0;
+
+  JsonDocument d;
+  d["count"] = total;
+  JsonArray arr = d["lines"].to<JsonArray>();
+  char line[128];
+  for (int i = start; i < total; i++) {
+    if (logbuf::line(i, line, sizeof(line))) arr.add(line);
+  }
+  return sendJson(req, d);
 }
 
 static esp_err_t healthzHandler(httpd_req_t* req) {
@@ -645,7 +734,7 @@ bool begin() {
 
     if (httpd_start(&gApi, &cfgApi) != ESP_OK) {
       snprintf(gError, sizeof(gError), "httpd API no arranca");
-      Serial.printf("[http] %s\n", gError);
+      LOGF("[http] %s\n", gError);
       gApi = nullptr;
       return false;
     }
@@ -660,6 +749,8 @@ bool begin() {
     addRoute(gApi, "/api/v1/config",       HTTP_POST, apiConfigPost);
     addRoute(gApi, "/api/v1/snapshot",     HTTP_GET,  apiSnapshot);
     addRoute(gApi, "/api/v1/ota",          HTTP_POST, apiOtaPost);
+    addRoute(gApi, "/api/v1/metrics",      HTTP_GET,  metricsHandler);
+    addRoute(gApi, "/api/v1/logs",         HTTP_GET,  logsHandler);
     addRoute(gApi, "/api/v1/reboot",       HTTP_POST, apiReboot);
     addRoute(gApi, "/api/v1/factory-reset",HTTP_POST, apiFactoryReset);
   }
@@ -675,14 +766,14 @@ bool begin() {
 
     if (httpd_start(&gStream, &cfgStream) != ESP_OK) {
       snprintf(gError, sizeof(gError), "httpd stream no arranca");
-      Serial.printf("[http] %s\n", gError);
+      LOGF("[http] %s\n", gError);
       gStream = nullptr;
       return false;
     }
     addRoute(gStream, "/stream", HTTP_GET, streamHandler);
   }
 
-  Serial.printf("[http] API :%d  stream :%d\n", HTTP_PORT, STREAM_PORT);
+  LOGF("[http] API :%d  stream :%d\n", HTTP_PORT, STREAM_PORT);
   return true;
 }
 

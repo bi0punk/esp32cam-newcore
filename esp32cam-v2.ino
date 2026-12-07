@@ -9,31 +9,45 @@
 #include "ota.h"
 
 #include <esp_system.h>
+#include <esp_task_wdt.h>
+#include "log.h"
 
 static uint32_t lastHttpTry = 0;
 
 void setup() {
   Serial.begin(115200);
+  logbuf::begin();
   delay(300);
-  Serial.println();
-  Serial.printf("\n=== %s %s (%s) ===\n", FW_NAME, FW_VERSION, FW_BOARD);
-  Serial.printf("Reset reason: %d\n", (int)esp_reset_reason());
-  Serial.printf("Flash: %u KB  PSRAM: %u KB  Heap: %u KB\n",
-                ESP.getFlashChipSize() / 1024, ESP.getPsramSize() / 1024,
-                ESP.getFreeHeap() / 1024);
+  LOGF("=== %s %s (%s) ===", FW_NAME, FW_VERSION, FW_BOARD);
+  LOGF("Reset reason: %d", (int)esp_reset_reason());
+  LOGF("Flash: %u KB  PSRAM: %u KB  Heap: %u KB",
+       ESP.getFlashChipSize() / 1024, ESP.getPsramSize() / 1024,
+       ESP.getFreeHeap() / 1024);
 
   cfg::begin();
-  Serial.printf("Config: ssid='%s' host='%s' fs=%u q=%u\n",
-                cfg::get().ssid, cfg::get().hostname,
-                cfg::get().framesize, cfg::get().quality);
+  LOGF("Arranque #%u", cfg::boots());
+  LOGF("Config: ssid='%s' host='%s' fs=%u q=%u",
+       cfg::get().ssid, cfg::get().hostname,
+       cfg::get().framesize, cfg::get().quality);
 
   bool camOk = camera::begin();
-  Serial.printf("[cam] %s\n", camOk ? "inicializada" : camera::lastError());
+  LOGF("[cam] %s\n", camOk ? "inicializada" : camera::lastError());
 
   hub::begin();
 
   led::begin();   // después de la cámara: comparte periférico LEDC
   console::begin();
+
+  // Task watchdog: 30 s. La tarea de loop y el productor se suscriben.
+  esp_task_wdt_config_t twdt = {};
+  twdt.timeout_ms     = 30000;
+  twdt.idle_core_mask = 0;
+  twdt.trigger_panic  = true;
+  if (esp_task_wdt_reconfigure(&twdt) != ESP_OK) {
+    esp_task_wdt_init(&twdt);
+  }
+  esp_task_wdt_add(nullptr);
+
   net::begin();
 }
 
@@ -44,9 +58,9 @@ void loop() {
     if (millis() - lastHttpTry > 2000) {
       lastHttpTry = millis();
       if (httpd::begin()) {
-        Serial.printf("[http] listo en http://%s/\n", net::ip().toString().c_str());
+        LOGF("[http] listo en http://%s/\n", net::ip().toString().c_str());
       } else {
-        Serial.printf("[http] error: %s\n", httpd::lastError());
+        LOGF("[http] error: %s\n", httpd::lastError());
       }
     }
   }
@@ -60,5 +74,6 @@ void loop() {
   led::loop();
   cfg::loop();
   console::loop();
+  esp_task_wdt_reset();
   delay(10);
 }

@@ -65,6 +65,9 @@ input[type=file]{width:100%;font-size:12px;color:var(--mu);background:var(--sf2)
 .bar{height:6px;background:var(--sf2);border-radius:99px;margin-top:10px;overflow:hidden}
 #otaBar{height:100%;width:0;background:var(--ac);transition:width .2s}
 .hint{font-size:11px;color:var(--mu);margin:8px 0 0;min-height:14px}
+.logs{margin:10px 0 0;max-height:220px;overflow:auto;background:#0a0c0f;border:1px solid var(--bd);
+  border-radius:10px;padding:10px;font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;
+  color:var(--mu);white-space:pre-wrap}
 footer{margin-top:16px;font-size:11px;color:var(--mu);text-align:center}
 </style>
 </head>
@@ -92,6 +95,7 @@ footer{margin-top:16px;font-size:11px;color:var(--mu);text-align:center}
       <div class="chip">WiFi <b id="rssi">–</b></div>
       <div class="chip">Heap <b id="heap">–</b></div>
       <div class="chip">Clientes <b id="clients">0</b></div>
+      <div class="chip">Drops <b id="drops">0</b></div>
     </div>
     <button class="primary" id="snap">Guardar captura</button>
   </section>
@@ -128,6 +132,16 @@ footer{margin-top:16px;font-size:11px;color:var(--mu);text-align:center}
     <div class="bar"><div id="otaBar"></div></div>
     <button class="primary" id="otaBtn">Subir firmware</button>
     <p class="hint" id="otaMsg"></p>
+
+    <label style="margin-top:22px">Sistema</label>
+    <div class="chips" style="margin-top:0">
+      <div class="chip">Uptime <b id="uptime">–</b></div>
+      <div class="chip">Reset <b id="reset">–</b></div>
+      <div class="chip">Heap mín <b id="heapmin">–</b></div>
+      <div class="chip">Arranques <b id="boots">–</b></div>
+    </div>
+    <button class="ghost" id="logsBtn">Ver logs</button>
+    <pre id="logs" class="logs" hidden></pre>
   </section>
 </div>
 
@@ -168,6 +182,11 @@ async function refresh(){
     $('#rssi').textContent = s.rssi ? s.rssi + ' dBm' : '–';
     $('#heap').textContent = Math.round(s.heap/1024) + ' KB';
     $('#clients').textContent = s.clients;
+    $('#drops').textContent = s.hub.drops;
+    $('#uptime').textContent = s.uptime + 's';
+    $('#reset').textContent = s.reset_str;
+    $('#heapmin').textContent = Math.round(s.heap_min/1024) + ' KB';
+    $('#boots').textContent = s.boots;
     $('#fw').textContent = s.fw;
     const now = performance.now();
     if (lastT && s.camera.frames >= lastFrames) {
@@ -209,6 +228,16 @@ $('#reboot').onclick = async () => {
   if (!confirm('¿Reiniciar la cámara?')) return;
   try { await api('/api/v1/reboot', {method:'POST'}); } catch(e) {}
   setTimeout(() => location.reload(), 4000);
+};
+
+$('#logsBtn').onclick = async () => {
+  const pre = $('#logs');
+  if (!pre.hidden) { pre.hidden = true; return; }
+  try {
+    const r = await api('/api/v1/logs?lines=40');
+    pre.textContent = r.lines.join('\n');
+    pre.hidden = false;
+  } catch(e) { pre.textContent = 'Error al leer logs'; pre.hidden = false; }
 };
 
 $('#otaBtn').onclick = () => {

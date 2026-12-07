@@ -7,7 +7,9 @@
 #include <freertos/task.h>
 #include <freertos/semphr.h>
 #include <esp_heap_caps.h>
+#include <esp_task_wdt.h>
 #include <cstring>
+#include "log.h"
 
 namespace hub {
 
@@ -93,8 +95,10 @@ static void publish(const uint8_t* data, size_t len) {
 
 static void producerTask(void*) {
   uint32_t last = 0;
+  esp_task_wdt_add(nullptr);
 
   for (;;) {
+    esp_task_wdt_reset();
     if (activeClients() == 0) {
       vTaskDelay(pdMS_TO_TICKS(100));
       continue;
@@ -133,7 +137,7 @@ void begin() {
   portEXIT_CRITICAL(&gMux);
 
   xTaskCreatePinnedToCore(producerTask, "framehub", 6000, nullptr, 4, nullptr, 1);
-  Serial.printf("[hub] productor iniciado a %u fps\n", cfg::get().fps);
+  LOGF("[hub] productor iniciado a %u fps\n", cfg::get().fps);
 }
 
 int subscribe() {
@@ -163,7 +167,7 @@ int subscribe() {
   }
   xSemaphoreTake(s.notify, 0);  // limpia estado previo
 
-  Serial.printf("[hub] cliente %d suscrito (%d activos)\n", id, activeClients());
+  LOGF("[hub] cliente %d suscrito (%d activos)\n", id, activeClients());
   return id;
 }
 
@@ -183,7 +187,7 @@ void unsubscribe(int id) {
   if (s.lock)   { vSemaphoreDelete(s.lock);   s.lock = nullptr; }
   if (s.notify) { vSemaphoreDelete(s.notify); s.notify = nullptr; }
 
-  Serial.printf("[hub] cliente %d desconectado (%d activos)\n", id, activeClients());
+  LOGF("[hub] cliente %d desconectado (%d activos)\n", id, activeClients());
 }
 
 bool take(int id, uint32_t timeoutMs) {

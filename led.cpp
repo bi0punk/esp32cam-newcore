@@ -2,6 +2,7 @@
 #include "app_config.h"
 #include "config_store.h"
 #include <atomic>
+#include "log.h"
 
 namespace led {
 
@@ -61,7 +62,7 @@ bool isOn()          { return gManual.load() || gClients.load() > 0; }
 void loop() {
   if (gManual.load() && cfg::get().ledIntensity > 0) {
     if (millis() - gManualSince > MANUAL_SAFETY_MS) {
-      Serial.println("[led] apagado automático tras 5 min");
+      LOGL("[led] apagado automático tras 5 min");
       setEnabled(false);
       cfg::get().ledEnabled = false;
       cfg::save();
