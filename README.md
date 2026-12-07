@@ -24,8 +24,8 @@ stream MJPEG multi-cliente, OTA, API autenticada, UI web y métricas Prometheus.
 ## Instalación rápida
 
 ```bash
-git clone https://github.com/bi0punk/esp32cam-firmware.git
-cd esp32cam-firmware
+git clone https://github.com/bi0punk/esp32cam-newcore.git
+cd esp32cam-newcore
 ./build.sh flash          # compila y flashea por USB (115200)
 ./verify.sh <ip>          # pruebas funcionales
 ```
