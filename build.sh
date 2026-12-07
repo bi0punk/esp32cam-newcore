@@ -19,8 +19,8 @@ if [[ "${1:-}" == "flash" ]]; then
   echo ">> flasheando particiones + app en $PORT a $BAUD (NVS intacta)"
   "$ESPTOOL" --port "$PORT" --baud "$BAUD" --connect-attempts 5 --after hard-reset \
     write-flash \
-      0x1000 build/esp32cam-v2.ino.bootloader.bin \
-      0x8000 build/esp32cam-v2.ino.partitions.bin \
+      0x1000 build/esp32cam-newcore.ino.bootloader.bin \
+      0x8000 build/esp32cam-newcore.ino.partitions.bin \
       0xE000 "$CORE/tools/partitions/boot_app0.bin" \
-      0x10000 build/esp32cam-v2.ino.bin
+      0x10000 build/esp32cam-newcore.ino.bin
 fi

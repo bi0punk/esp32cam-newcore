@@ -39,7 +39,7 @@ cd esp32cam-newcore
 Tras el primer flasheo, las actualizaciones se hacen por OTA:
 
 ```bash
-./ota.sh build/esp32cam-v2.ino.bin <ip>
+./ota.sh build/esp32cam-newcore.ino.bin <ip>
 ```
 
 Credenciales por defecto: **admin / esp32cam** (cámbialas al primer uso).
@@ -220,7 +220,7 @@ reset si                reset de fábrica
   la versión en ejecución no se toca.
 
 ```bash
-./ota.sh build/esp32cam-v2.ino.bin 192.168.1.15
+./ota.sh build/esp32cam-newcore.ino.bin 192.168.1.15
 ```
 
 - **ArduinoOTA** (`espota.py`/IDE): implementado pero **experimental** y desactivado
@@ -237,7 +237,7 @@ reset si                reset de fábrica
 ## Compilar y flashear
 
 ```bash
-cd ~/esp32cam-v2
+cd ~/esp32cam-newcore
 ./build.sh              # compila y regenera la UI
 ./build.sh flash        # compila y flashea a 115200
 ./verify.sh <ip>        # pruebas funcionales (auth, captura, stream)
@@ -247,7 +247,7 @@ Flasheo manual:
 
 ```bash
 esptool --port /dev/ttyUSB0 --baud 115200 \
-  write_flash 0x0 build/esp32cam-v2.ino.merged.bin
+  write_flash 0x0 build/esp32cam-newcore.ino.merged.bin
 ```
 
 > A 460800 el enlace CH340 de esta placa falla de forma intermitente: usar **115200**.
@@ -255,7 +255,7 @@ esptool --port /dev/ttyUSB0 --baud 115200 \
 ## Estructura
 
 ```
-esp32cam-v2.ino     arranque y orquestación
+esp32cam-newcore.ino     arranque y orquestación
 app_config.h        versión, pines, límites, valores por defecto
 config_store.*      configuración en NVS + validación + guardado diferido
 net_wifi.*          WiFi no bloqueante, mDNS y portal cautivo

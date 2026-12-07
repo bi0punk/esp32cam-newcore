@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sube un firmware por OTA (app-only .bin).
-# Uso: ./ota.sh build/esp32cam-v2.ino.bin [ip]
+# Uso: ./ota.sh build/esp32cam-newcore.ino.bin [ip]
 set -euo pipefail
 FILE="${1:?uso: ./ota.sh <firmware.bin> [ip]}"
 IP="${2:-192.168.1.15}"
