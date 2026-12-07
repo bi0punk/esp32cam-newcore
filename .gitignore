@@ -1,3 +1,4 @@
 build/
 ui_index.h
 *.log
+release/
