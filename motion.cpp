@@ -90,8 +90,11 @@ static void compare() {
   int y0 = (int)c.motionRoiY * gH / 100;
   int x1 = (int)(c.motionRoiX + c.motionRoiW) * gW / 100;
   int y1 = (int)(c.motionRoiY + c.motionRoiH) * gH / 100;
-  if (x1 <= x0) x1 = x0 + 1;
-  if (y1 <= y0) y1 = y0 + 1;
+  if (x0 < 0) x0 = 0;
+  if (y0 < 0) y0 = 0;
+  if (x1 > gW) x1 = gW;
+  if (y1 > gH) y1 = gH;
+  if (x1 <= x0 || y1 <= y0) return;
 
   uint32_t total = 0, changed = 0;
   for (int y = y0; y < y1; y++) {

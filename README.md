@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-ESP32-blue)
 ![Core](https://img.shields.io/badge/arduino--esp32-3.3.10-orange)
-![Version](https://img.shields.io/badge/version-2.0.0--dev-yellow)
+![Version](https://img.shields.io/badge/version-2.0.0-orange)
 
 Firmware modular para la **AI Thinker ESP32-CAM** (OV2640, 4 MB flash, 4 MB PSRAM):
 stream MJPEG multi-cliente, OTA, API autenticada, UI web y métricas Prometheus.
@@ -20,6 +20,12 @@ stream MJPEG multi-cliente, OTA, API autenticada, UI web y métricas Prometheus.
 | F5 | UI completa (SPA, login con sesión, ajustes, OTA, logs) | ✅ |
 | F6 | MQTT / Home Assistant con autodescubrimiento | ✅ |
 | F7 | Detección de movimiento + ROI | ✅ |
+| F8 | Revisión, CI, documentación y release 2.0.0 | ✅ |
+
+## Documentación
+
+- [API v1 completa](docs/API.md) — endpoints, configuración y MQTT.
+- [CHANGELOG](CHANGELOG.md) — historial de versiones.
 
 ## Instalación rápida
 
@@ -59,6 +65,7 @@ Credenciales por defecto: **admin / esp32cam** (cámbialas al primer uso).
   simultáneos) y `/capture` servido desde el último frame.
 - **LED flash** con contador de clientes y apagado de seguridad a los 5 minutos.
 - **Consola serie** de recuperación (WiFi, hostname, credenciales, reset).
+- **CI** en GitHub Actions: compila el firmware en cada push y publica el artefacto.
 - **Observabilidad**: `/healthz`, `/api/v1/metrics` (Prometheus), `/api/v1/logs`
   (ring de 60 líneas en RAM), contador de arranques, motivo de reinicio y heap mínimo.
 - **Watchdog**: TWDT de 30 s sobre el bucle principal y el productor de frames.

@@ -1,0 +1,114 @@
+# API v1 — ESP32-CAM NewCore
+
+Base: `http://<ip>/`. Autenticación por **cookie de sesión** (`POST /api/v1/login`) o
+**HTTP Basic** en cualquier petición.
+
+```bash
+# Login (guarda la cookie en cookies.txt)
+curl -c cookies.txt -H 'Content-Type: application/json' \
+     -d '{"user":"admin","pass":"CLAVE"}' http://<ip>/api/v1/login
+
+# Peticiones autenticadas con cookie
+curl -b cookies.txt http://<ip>/api/v1/status
+```
+
+Códigos: `200` OK · `400` parámetro inválido · `401` no autorizado · `500` fallo interno · `503` sin slots de stream.
+
+## Sesión
+
+| Método | Ruta | Cuerpo | Respuesta |
+|---|---|---|---|
+| POST | `/api/v1/login` | `{"user","pass"}` | `{"ok":true,"user","expires"}` + `Set-Cookie` |
+| POST | `/api/v1/logout` | — | `{"ok":true}` + cookie caducada |
+
+## Estado
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/api/v1/status` | sistema + cámara + hub + motion + mqtt + config |
+| GET | `/status` | compatibilidad con la UI antigua (plano) |
+| GET | `/healthz` | público: `{"status","uptime","camera"}` |
+| GET | `/api/v1/metrics` | Prometheus (`text/plain; version=0.0.4`) |
+| GET | `/api/v1/logs?lines=N` | últimas líneas del ring (máx. 60) |
+| GET | `/api/v1/events` | últimos 10 eventos de movimiento |
+
+## Cámara
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| GET | `/api/v1/snapshot` | JPEG instantáneo (del hub si hay stream) |
+| GET | `/capture` | alias de snapshot (compatibilidad) |
+| GET | `/control?var=...&val=...` | compatibilidad; validado |
+| GET | `/stream` (puerto 81) | MJPEG multipart |
+
+## Configuración
+
+`GET /api/v1/config` devuelve la configuración (sin contraseñas).
+`POST /api/v1/config` acepta un objeto JSON parcial; las claves desconocidas o
+fuera de rango devuelven `400`.
+
+| Clave | Tipo | Rango |
+|---|---|---|
+| `framesize` | int | 0–13 |
+| `quality` | int | 4–63 |
+| `fps` | int | 1–25 |
+| `brightness`, `contrast`, `saturation` | int | −2–2 |
+| `hmirror`, `vflip` | 0/1 | — |
+| `led_enabled` | 0/1 | — |
+| `led_intensity` | int | 0–255 |
+| `hostname` | string | 1–31 (requiere reinicio) |
+| `ssid`, `pass` | string | (requiere reinicio) |
+| `authUser` | string | 3–31 |
+| `authPass` | string | 4–63 |
+| `motionEnabled` | 0/1 | — |
+| `motionSensitivity` | int | 1–100 |
+| `motionCooldown` | int | 1–300 s |
+| `motionRoiX/Y` | int | 0–95 (`X+W ≤ 100`) |
+| `motionRoiW/H` | int | 5–100 (`X+W ≤ 100`) |
+| `mqttEnabled` | 0/1 | — |
+| `mqttHost` | string | ≤63 |
+| `mqttPort` | int | 1–65535 |
+| `mqttUser`, `mqttPass` | string | ≤31 / ≤63 |
+| `mqttBase` | string | 1–31 |
+| `mqttDisc` | 0/1 | — |
+| `mqttDiscPrefix` | string | 1–31 |
+| `mqttDevName` | string | 1–31 |
+| `mqttSnapInterval` | int | 0–3600 s |
+| `otaArduino` | 0/1 | experimental |
+
+## Acciones
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| POST | `/api/v1/reboot` | reinicia |
+| POST | `/api/v1/factory-reset` | borra NVS y reinicia |
+| POST | `/api/v1/ota` | cuerpo binario (`application/octet-stream`), máx. 1,9 MB |
+| POST | `/api/v1/motion/test` | dispara un evento sintético |
+
+## MQTT
+
+Topics por defecto (`mqttBase = esp32cam`):
+
+| Topic | Payload |
+|---|---|
+| `esp32cam/availability` | `online` / `offline` (LWT, retained) |
+| `esp32cam/state` | JSON de estado (retained, cada 10 s) |
+| `esp32cam/snapshot` | JPEG (bajo demanda o cada `mqttSnapInterval`) |
+| `esp32cam/event` | `{"motion":true,"ratio":N,"ts":S}` |
+| `esp32cam/motion` | `ON` (Home Assistant lo apaga a los 10 s) |
+| `esp32cam/cmd` | comandos JSON |
+
+Comandos:
+
+```json
+{"led": true}
+{"resolution": 6}
+{"quality": 16}
+{"fps": 15}
+{"snapshot": true}
+{"reboot": true}
+{"state": true}
+```
+
+Descubrimiento en `homeassistant/<componente>/esp32cam/<objeto>/config` (retained):
+sensores, binarios, switch, select, números, botones y cámara.

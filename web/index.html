@@ -422,8 +422,7 @@ const $$ = s => Array.from(document.querySelectorAll(s));
 const RES = {
   0:"96×96",1:"QQVGA 160×120",2:"128×128",3:"QCIF 176×144",4:"HQVGA 240×176",
   5:"240×240",6:"QVGA 320×240",7:"320×320",8:"CIF 400×296",9:"HVGA 480×320",
-  10:"VGA 640×480",11:"SVGA 800×600",12:"XGA 1024×768",13:"HD 1280×720",
-  14:"SXGA 1280×1024",15:"UXGA 1600×1200"
+  10:"VGA 640×480",11:"SVGA 800×600",12:"XGA 1024×768",13:"HD 1280×720"
 };
 const TITLES = {live:"En vivo",camera:"Cámara",network:"Red",system:"Sistema",motion:"Movimiento",integrations:"Integraciones"};
 const S = { status:null, fpsHist:[], paused:false, logsTimer:null, view:"live", authed:false };
@@ -498,6 +497,7 @@ function route(){
   $('#pageTitle').textContent = TITLES[S.view];
   if (S.view === 'system') { if ($('#logsAuto').checked) startLogs(); else loadLogs(); }
   else stopLogs();
+  if (S.view === 'motion') roiLoaded = false;
 }
 window.addEventListener('hashchange', route);
 

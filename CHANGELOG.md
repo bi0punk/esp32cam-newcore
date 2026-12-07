@@ -1,0 +1,42 @@
+# Changelog
+
+Todas las versiones relevantes de **esp32cam-newcore**.
+
+## [2.0.0] — 2026-12-07
+
+Primera versión estable. Reescritura modular del firmware de la AI Thinker ESP32-CAM.
+
+### Añadido
+
+- **Núcleo modular**: configuración, red, cámara, hub de vídeo, HTTP, MQTT, movimiento, LED y consola.
+- **WiFi no bloqueante** con reintentos, portal cautivo (`ESP32CAM-XXXX`) y mDNS.
+- **Autenticación**: login con sesión (cookie `HttpOnly`, 12 h) y HTTP Basic para scripts.
+- **API v1** con validación estricta y códigos 400/401/503 correctos.
+- **OTA web** sobre particiones `app0`/`app1` (1,9 MB), con progreso en la UI y rollback manual.
+- **UI SPA** (ES, oscuro/claro, acento naranja): En vivo, Cámara, Red, Sistema, Movimiento e Integraciones.
+- **FrameHub**: productor único, hasta 3 clientes MJPEG concurrentes con descarte justo y captura instantánea.
+- **Observabilidad**: `/api/v1/metrics` (Prometheus), `/api/v1/logs`, reset reason, arranques y heap mínimo.
+- **MQTT / Home Assistant**: LWT, reconexión, `state`/`cmd`/`snapshot` y autodescubrimiento.
+- **Detección de movimiento**: diferencia de frames a 1/8, ROI, sensibilidad, histéresis y eventos MQTT.
+- **Consola serie** de recuperación y **CI** de compilación en GitHub Actions.
+
+### Corregido
+
+- El LED no se apagaba con stream activo (ahora es solo manual).
+- ROI de movimiento sin validar podía leer fuera del buffer.
+- Posible carrera entre la reinicialización de cámara y las capturas en curso.
+- `unique_id` duplicado entre el sensor de FPS y el número de FPS objetivo.
+- Contraseña del portal AP expuesta en los logs.
+- Copias de cadena sin terminación explícita en consola.
+- Cabeceras de seguridad ausentes en la UI (CSP, nosniff, frame-options).
+
+### Seguridad
+
+- Credenciales de ejemplo en el README; cámbialas al primer uso.
+- HTTP y MQTT sin TLS (pensado para LAN de confianza).
+
+### Limitaciones conocidas
+
+- ArduinoOTA desactivado por defecto (experimental).
+- La cámara MQTT publica snapshots, no vídeo continuo.
+- El ancho de banda WiFi limita el número de espectadores simultáneos.

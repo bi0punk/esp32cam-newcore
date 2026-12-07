@@ -62,5 +62,6 @@ uint16_t    boots();        // contador de arranques
 // Aplica un valor con validación. Devuelve false si la variable no existe
 // o el valor está fuera de rango.
 bool applyVar(const char* var, int value);
+bool setRoi(int x, int y, int w, int h);   // valida la combinación completa
 
 }  // namespace cfg

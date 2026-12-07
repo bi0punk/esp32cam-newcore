@@ -200,11 +200,24 @@ void factoryReset() {
 const char* versionTag() { return "v1"; }
 uint16_t boots() { return gBoots; }
 
+bool setRoi(int x, int y, int w, int h) {
+  if (x < 0 || x > 95 || y < 0 || y > 95) return false;
+  if (w < 5 || w > 100 || h < 5 || h > 100) return false;
+  if (x + w > 100 || y + h > 100) return false;
+  g.motionRoiX = (uint8_t)x;
+  g.motionRoiY = (uint8_t)y;
+  g.motionRoiW = (uint8_t)w;
+  g.motionRoiH = (uint8_t)h;
+  gDirty = true;
+  gDirtySince = millis();
+  return true;
+}
+
 bool applyVar(const char* var, int value) {
   if (!var) return false;
 
   if (!strcmp(var, "framesize")) {
-    if (value < 0 || value > 15) return false;
+    if (value < 0 || value > 13) return false;
     g.framesize = (uint8_t)value;
   } else if (!strcmp(var, "quality")) {
     if (value < 0 || value > 63) return false;
@@ -259,15 +272,19 @@ bool applyVar(const char* var, int value) {
     g.motionCooldown = (uint16_t)value;
   } else if (!strcmp(var, "motionRoiX")) {
     if (value < 0 || value > 95) return false;
+    if (value + g.motionRoiW > 100) return false;
     g.motionRoiX = (uint8_t)value;
   } else if (!strcmp(var, "motionRoiY")) {
     if (value < 0 || value > 95) return false;
+    if (value + g.motionRoiH > 100) return false;
     g.motionRoiY = (uint8_t)value;
   } else if (!strcmp(var, "motionRoiW")) {
     if (value < 5 || value > 100) return false;
+    if (g.motionRoiX + value > 100) return false;
     g.motionRoiW = (uint8_t)value;
   } else if (!strcmp(var, "motionRoiH")) {
     if (value < 5 || value > 100) return false;
+    if (g.motionRoiY + value > 100) return false;
     g.motionRoiH = (uint8_t)value;
   } else {
     return false;
