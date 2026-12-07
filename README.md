@@ -1,8 +1,43 @@
-# ESP32-CAM · firmware v2
+# ESP32-CAM Firmware
 
-Reescritura modular del firmware de la AI Thinker ESP32-CAM (OV2640, 4 MB flash, 4 MB PSRAM).
-Estado actual: **F0 + F1 completadas** (núcleo robusto, WiFi con portal, autenticación, API v1).
-La v1 sigue intacta en `/home/drbash/esp32cam` como respaldo.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Platform](https://img.shields.io/badge/platform-ESP32-blue)
+![Core](https://img.shields.io/badge/arduino--esp32-3.3.10-orange)
+![Version](https://img.shields.io/badge/version-2.0.0--dev-yellow)
+
+Firmware modular para la **AI Thinker ESP32-CAM** (OV2640, 4 MB flash, 4 MB PSRAM):
+stream MJPEG multi-cliente, OTA, API autenticada, UI web y métricas Prometheus.
+
+## Estado del proyecto
+
+| Fase | Contenido | Estado |
+|---|---|---|
+| F0 | Baseline y script de verificación | ✅ |
+| F1 | Núcleo: WiFi + portal cautivo, auth, API v1, consola serie | ✅ |
+| F2 | OTA (app0/app1), subida web y rollback | ✅ |
+| F3 | FrameHub: productor único, 3 clientes, captura instantánea | ✅ |
+| F4 | TWDT, métricas Prometheus, logs en RAM, reset reason | ✅ |
+| F5 | UI completa (SPA con login y ajustes) | ⏳ |
+| F6 | MQTT / Home Assistant | ⏳ |
+| F7 | Detección de movimiento + ROI | ⏳ |
+
+## Instalación rápida
+
+```bash
+git clone https://github.com/bi0punk/esp32cam-firmware.git
+cd esp32cam-firmware
+./build.sh flash          # compila y flashea por USB (115200)
+./verify.sh <ip>          # pruebas funcionales
+```
+
+Tras el primer flasheo, las actualizaciones se hacen por OTA:
+
+```bash
+./ota.sh build/esp32cam-v2.ino.bin <ip>
+```
+
+Credenciales por defecto: **admin / esp32cam** (cámbialas al primer uso).
+
 
 ## Qué incluye esta versión
 
