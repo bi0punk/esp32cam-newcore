@@ -49,6 +49,10 @@ static void defaults() {
   copyStr(g.mqttDiscPrefix, sizeof(g.mqttDiscPrefix), "homeassistant");
   copyStr(g.mqttDevName, sizeof(g.mqttDevName), "ESP32-CAM");
   g.mqttSnapInterval = 0;
+  g.motionEnabled    = false;
+  g.motionSensitivity = 60;
+  g.motionCooldown   = 10;
+  g.motionRoiX = 0; g.motionRoiY = 0; g.motionRoiW = 100; g.motionRoiH = 100;
 }
 
 static void clampValues() {
@@ -70,6 +74,12 @@ static void clampValues() {
   if (g.mqttDiscPrefix[0] == '\0') copyStr(g.mqttDiscPrefix, sizeof(g.mqttDiscPrefix), "homeassistant");
   if (g.mqttDevName[0] == '\0') copyStr(g.mqttDevName, sizeof(g.mqttDevName), "ESP32-CAM");
   if (g.mqttPort == 0) g.mqttPort = 1883;
+  if (g.motionSensitivity < 1 || g.motionSensitivity > 100) g.motionSensitivity = 60;
+  if (g.motionCooldown < 1 || g.motionCooldown > 300) g.motionCooldown = 10;
+  if (g.motionRoiW < 5 || g.motionRoiW > 100) g.motionRoiW = 100;
+  if (g.motionRoiH < 5 || g.motionRoiH > 100) g.motionRoiH = 100;
+  if (g.motionRoiX > 100 - g.motionRoiW) g.motionRoiX = 100 - g.motionRoiW;
+  if (g.motionRoiY > 100 - g.motionRoiH) g.motionRoiY = 100 - g.motionRoiH;
 }
 
 void begin() {
@@ -115,6 +125,13 @@ void begin() {
   copyStr(g.mqttDiscPrefix, sizeof(g.mqttDiscPrefix), prefs.getString("mqpref", "homeassistant"));
   copyStr(g.mqttDevName, sizeof(g.mqttDevName), prefs.getString("mqname", "ESP32-CAM"));
   g.mqttSnapInterval = prefs.getUShort("mqsnap", 0);
+  g.motionEnabled    = prefs.getBool("moen", false);
+  g.motionSensitivity = prefs.getUChar("mosens", 60);
+  g.motionCooldown   = prefs.getUShort("mocool", 10);
+  g.motionRoiX = prefs.getUChar("mox", 0);
+  g.motionRoiY = prefs.getUChar("moy", 0);
+  g.motionRoiW = prefs.getUChar("mow", 100);
+  g.motionRoiH = prefs.getUChar("moh", 100);
 
   clampValues();
 }
@@ -150,6 +167,13 @@ bool save() {
   prefs.putString("mqpref", g.mqttDiscPrefix);
   prefs.putString("mqname", g.mqttDevName);
   prefs.putUShort("mqsnap", g.mqttSnapInterval);
+  prefs.putBool("moen", g.motionEnabled);
+  prefs.putUChar("mosens", g.motionSensitivity);
+  prefs.putUShort("mocool", g.motionCooldown);
+  prefs.putUChar("mox", g.motionRoiX);
+  prefs.putUChar("moy", g.motionRoiY);
+  prefs.putUChar("mow", g.motionRoiW);
+  prefs.putUChar("moh", g.motionRoiH);
   gDirty = false;
   return true;
 }
@@ -224,6 +248,27 @@ bool applyVar(const char* var, int value) {
   } else if (!strcmp(var, "mqttSnapInterval")) {
     if (value < 0 || value > 3600) return false;
     g.mqttSnapInterval = (uint16_t)value;
+  } else if (!strcmp(var, "motionEnabled")) {
+    if (value != 0 && value != 1) return false;
+    g.motionEnabled = value;
+  } else if (!strcmp(var, "motionSensitivity")) {
+    if (value < 1 || value > 100) return false;
+    g.motionSensitivity = (uint8_t)value;
+  } else if (!strcmp(var, "motionCooldown")) {
+    if (value < 1 || value > 300) return false;
+    g.motionCooldown = (uint16_t)value;
+  } else if (!strcmp(var, "motionRoiX")) {
+    if (value < 0 || value > 95) return false;
+    g.motionRoiX = (uint8_t)value;
+  } else if (!strcmp(var, "motionRoiY")) {
+    if (value < 0 || value > 95) return false;
+    g.motionRoiY = (uint8_t)value;
+  } else if (!strcmp(var, "motionRoiW")) {
+    if (value < 5 || value > 100) return false;
+    g.motionRoiW = (uint8_t)value;
+  } else if (!strcmp(var, "motionRoiH")) {
+    if (value < 5 || value > 100) return false;
+    g.motionRoiH = (uint8_t)value;
   } else {
     return false;
   }

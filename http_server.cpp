@@ -6,6 +6,7 @@
 #include "led.h"
 #include "frame_hub.h"
 #include "mqtt.h"
+#include "motion.h"
 #include "log.h"
 #include "ui_index.h"
 
@@ -308,6 +309,20 @@ static void addSystemStatus(JsonDocument& d) {
   d["heap_min"]  = ESP.getMinFreeHeap();
   d["heap_max_alloc"] = ESP.getMaxAllocHeap();
 
+  motion::State ms = motion::state();
+  JsonObject mo = d["motion"].to<JsonObject>();
+  mo["enabled"]     = ms.enabled;
+  mo["active"]      = ms.active;
+  mo["events"]      = ms.events;
+  mo["last_ms"]     = ms.lastEventMs;
+  mo["ratio"]       = ms.ratio;
+  mo["sensitivity"] = cfg::get().motionSensitivity;
+  mo["cooldown"]    = cfg::get().motionCooldown;
+  mo["roi_x"]       = cfg::get().motionRoiX;
+  mo["roi_y"]       = cfg::get().motionRoiY;
+  mo["roi_w"]       = cfg::get().motionRoiW;
+  mo["roi_h"]       = cfg::get().motionRoiH;
+
   JsonObject m = d["mqtt"].to<JsonObject>();
   m["enabled"]   = cfg::get().mqttEnabled;
   m["connected"] = mqtt::connected();
@@ -352,6 +367,13 @@ static void addConfigJson(JsonDocument& d) {
   o["mqttDiscPrefix"] = c.mqttDiscPrefix;
   o["mqttDevName"]   = c.mqttDevName;
   o["mqttSnapInterval"] = c.mqttSnapInterval;
+  o["motionEnabled"]    = c.motionEnabled;
+  o["motionSensitivity"] = c.motionSensitivity;
+  o["motionCooldown"]   = c.motionCooldown;
+  o["motionRoiX"]       = c.motionRoiX;
+  o["motionRoiY"]       = c.motionRoiY;
+  o["motionRoiW"]       = c.motionRoiW;
+  o["motionRoiH"]       = c.motionRoiH;
 }
 
 // ---------------------------------------------------------------------------
@@ -716,6 +738,33 @@ static esp_err_t apiOtaPost(httpd_req_t* req) {
 }
 
 
+static esp_err_t apiEvents(httpd_req_t* req) {
+  if (!authorized(req)) return deny(req);
+
+  JsonDocument d;
+  int total = motion::eventCount();
+  d["count"] = total;
+  JsonArray arr = d["events"].to<JsonArray>();
+  motion::Event ev;
+  for (int i = 0; i < total; i++) {
+    if (motion::eventAt(i, ev)) {
+      JsonObject o = arr.add<JsonObject>();
+      o["ms"] = ev.ms;
+      o["ratio"] = ev.ratio;
+    }
+  }
+  return sendJson(req, d);
+}
+
+static esp_err_t apiMotionTest(httpd_req_t* req) {
+  if (!authorized(req)) return deny(req);
+  motion::triggerTest();
+  JsonDocument d;
+  d["ok"] = true;
+  d["msg"] = "evento de prueba";
+  return sendJson(req, d);
+}
+
 static esp_err_t metricsHandler(httpd_req_t* req) {
   if (!authorized(req)) return deny(req);
 
@@ -933,6 +982,8 @@ bool begin() {
     addRoute(gApi, "/api/v1/config",       HTTP_POST, apiConfigPost);
     addRoute(gApi, "/api/v1/snapshot",     HTTP_GET,  apiSnapshot);
     addRoute(gApi, "/api/v1/ota",          HTTP_POST, apiOtaPost);
+    addRoute(gApi, "/api/v1/events",       HTTP_GET,  apiEvents);
+    addRoute(gApi, "/api/v1/motion/test",  HTTP_POST, apiMotionTest);
     addRoute(gApi, "/api/v1/metrics",      HTTP_GET,  metricsHandler);
     addRoute(gApi, "/api/v1/logs",         HTTP_GET,  logsHandler);
     addRoute(gApi, "/api/v1/reboot",       HTTP_POST, apiReboot);
