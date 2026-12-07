@@ -17,7 +17,7 @@ stream MJPEG multi-cliente, OTA, API autenticada, UI web y métricas Prometheus.
 | F2 | OTA (app0/app1), subida web y rollback | ✅ |
 | F3 | FrameHub: productor único, 3 clientes, captura instantánea | ✅ |
 | F4 | TWDT, métricas Prometheus, logs en RAM, reset reason | ✅ |
-| F5 | UI completa (SPA con login y ajustes) | ⏳ |
+| F5 | UI completa (SPA, login con sesión, ajustes, OTA, logs) | ✅ |
 | F6 | MQTT / Home Assistant | ⏳ |
 | F7 | Detección de movimiento + ROI | ⏳ |
 
@@ -45,8 +45,11 @@ Credenciales por defecto: **admin / esp32cam** (cámbialas al primer uso).
 - **WiFi no bloqueante** con reintentos y **portal cautivo** si no conecta
   (red `ESP32CAM-XXXX`, WPA2 `esp32cam`, web en `http://192.168.4.1`).
 - **mDNS** `esp32cam.local` (requiere `avahi` en el PC).
-- **Autenticación HTTP Basic** en UI, API, captura y stream, con cookie de sesión
-  compartida entre puertos (el `<img>` del stream no vuelve a pedir credenciales).
+- **Autenticación**: login con sesión (cookie `HttpOnly`, 12 h, hasta 4 sesiones) y
+  **HTTP Basic** para scripts. La cookie se comparte entre puertos, así el `<img>`
+  del stream no vuelve a pedir credenciales.
+- **UI SPA** (ES, oscuro/claro con acento naranja): En vivo, Cámara, Red, Sistema,
+  Movimiento y Integraciones; router por hash, toasts, sparkline de FPS y responsive.
 - **API v1** con validación estricta y respuestas 400 en vez de 500.
 - **Sin endpoints de depuración** (`/reg`, `/greg`, `/xclk`, `/pll`, `/bmp` eliminados).
 - **Cámara**: VGA, 2 framebuffers en PSRAM (`GRAB_LATEST`), *fallback* a DRAM,
@@ -98,6 +101,8 @@ ffplay -fflags nobuffer -flags low_delay -framedrop \
 
 | Método | Ruta | Descripción |
 |---|---|---|
+| POST | `/api/v1/login` | inicia sesión (cookie `sid`) |
+| POST | `/api/v1/logout` | cierra la sesión |
 | GET | `/api/v1/status` | estado del sistema + cámara + configuración |
 | GET | `/api/v1/config` | configuración actual (sin secretos) |
 | POST | `/api/v1/config` | actualización parcial JSON, validada |
@@ -201,7 +206,7 @@ tools/gen_ui.py     generador del HTML embebido
 - **Sin TLS**: Basic auth viaja en claro; pensado para LAN de confianza (v3).
 - **ArduinoOTA experimental** (desactivado por defecto); OTA web es la vía soportada.
 - Sin MQTT/Home Assistant ni detección de movimiento (F6/F7).
-- La UI aún no expone el estado del hub (fps/drops); llega en F5.
+- Las vistas Movimiento e Integraciones son marcadores hasta F6/F7.
 - La UI es una base funcional; el rediseño completo llega en F5.
 
 ## Rollback a v1
