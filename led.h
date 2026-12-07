@@ -11,6 +11,7 @@ void streamStarted();
 void streamEnded();
 int  streamClients();
 bool isOn();
+int  duty();
 
 void loop();                  // seguridad: apaga el LED manual tras 5 min
 

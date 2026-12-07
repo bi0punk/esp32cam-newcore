@@ -5,6 +5,7 @@
 #include "net_wifi.h"
 #include "led.h"
 #include "frame_hub.h"
+#include "mqtt.h"
 #include "log.h"
 #include "ui_index.h"
 
@@ -245,6 +246,7 @@ static void fillCameraStatus(JsonObject o) {
   o["vflip"]      = c.vflip;
   o["led_intensity"] = c.ledIntensity;
   o["led_enabled"]   = c.ledEnabled;
+  o["led_on"]        = led::isOn();
 
   if (s) {
     auto& st = s->status;
@@ -306,6 +308,13 @@ static void addSystemStatus(JsonDocument& d) {
   d["heap_min"]  = ESP.getMinFreeHeap();
   d["heap_max_alloc"] = ESP.getMaxAllocHeap();
 
+  JsonObject m = d["mqtt"].to<JsonObject>();
+  m["enabled"]   = cfg::get().mqttEnabled;
+  m["connected"] = mqtt::connected();
+  m["host"]      = cfg::get().mqttHost;
+  m["port"]      = cfg::get().mqttPort;
+  m["error"]     = mqtt::lastError();
+
   JsonObject ota = d["ota"].to<JsonObject>();
   ota["max"]    = 1966080;
   ota["sketch"] = ESP.getSketchSize();
@@ -332,7 +341,17 @@ static void addConfigJson(JsonDocument& d) {
   o["vflip"]      = c.vflip;
   o["led_intensity"] = c.ledIntensity;
   o["led_enabled"]   = c.ledEnabled;
+  o["led_on"]        = led::isOn();
   o["otaArduino"]    = c.otaArduino;
+  o["mqttEnabled"]   = c.mqttEnabled;
+  o["mqttHost"]      = c.mqttHost;
+  o["mqttPort"]      = c.mqttPort;
+  o["mqttUser"]      = c.mqttUser;
+  o["mqttBase"]      = c.mqttBase;
+  o["mqttDisc"]      = c.mqttDisc;
+  o["mqttDiscPrefix"] = c.mqttDiscPrefix;
+  o["mqttDevName"]   = c.mqttDevName;
+  o["mqttSnapInterval"] = c.mqttSnapInterval;
 }
 
 // ---------------------------------------------------------------------------
@@ -437,6 +456,7 @@ static esp_err_t apiConfigPost(httpd_req_t* req) {
   if (!d.is<JsonObject>()) return badRequest(req, "se esperaba un objeto");
 
   bool reboot = false;
+  bool mqttTouched = false;
   cfg::Data& c = cfg::get();
 
   for (JsonPair kv : d.as<JsonObject>()) {
@@ -470,6 +490,48 @@ static esp_err_t apiConfigPost(httpd_req_t* req) {
       if (!s || strlen(s) < 3 || strlen(s) > 31) return badRequest(req, "authUser fuera de rango");
       strncpy(c.authUser, s, sizeof(c.authUser) - 1);
       c.authUser[sizeof(c.authUser) - 1] = '\0';
+    } else if (!strcmp(key, "mqttHost")) {
+      if (!v.is<const char*>()) return badRequest(req, "mqttHost invalido");
+      const char* s = v.as<const char*>();
+      if (!s || strlen(s) > 63) return badRequest(req, "mqttHost fuera de rango");
+      strncpy(c.mqttHost, s, sizeof(c.mqttHost) - 1);
+      c.mqttHost[sizeof(c.mqttHost) - 1] = '\0';
+      mqttTouched = true;
+    } else if (!strcmp(key, "mqttUser")) {
+      if (!v.is<const char*>()) return badRequest(req, "mqttUser invalido");
+      const char* s = v.as<const char*>();
+      if (strlen(s) > 31) return badRequest(req, "mqttUser fuera de rango");
+      strncpy(c.mqttUser, s, sizeof(c.mqttUser) - 1);
+      c.mqttUser[sizeof(c.mqttUser) - 1] = '\0';
+      mqttTouched = true;
+    } else if (!strcmp(key, "mqttPass")) {
+      if (!v.is<const char*>()) return badRequest(req, "mqttPass invalido");
+      const char* s = v.as<const char*>();
+      if (strlen(s) > 63) return badRequest(req, "mqttPass fuera de rango");
+      strncpy(c.mqttPass, s, sizeof(c.mqttPass) - 1);
+      c.mqttPass[sizeof(c.mqttPass) - 1] = '\0';
+      mqttTouched = true;
+    } else if (!strcmp(key, "mqttBase")) {
+      if (!v.is<const char*>()) return badRequest(req, "mqttBase invalido");
+      const char* s = v.as<const char*>();
+      if (!s || strlen(s) < 1 || strlen(s) > 31) return badRequest(req, "mqttBase fuera de rango");
+      strncpy(c.mqttBase, s, sizeof(c.mqttBase) - 1);
+      c.mqttBase[sizeof(c.mqttBase) - 1] = '\0';
+      mqttTouched = true;
+    } else if (!strcmp(key, "mqttDiscPrefix")) {
+      if (!v.is<const char*>()) return badRequest(req, "mqttDiscPrefix invalido");
+      const char* s = v.as<const char*>();
+      if (!s || strlen(s) < 1 || strlen(s) > 31) return badRequest(req, "mqttDiscPrefix fuera de rango");
+      strncpy(c.mqttDiscPrefix, s, sizeof(c.mqttDiscPrefix) - 1);
+      c.mqttDiscPrefix[sizeof(c.mqttDiscPrefix) - 1] = '\0';
+      mqttTouched = true;
+    } else if (!strcmp(key, "mqttDevName")) {
+      if (!v.is<const char*>()) return badRequest(req, "mqttDevName invalido");
+      const char* s = v.as<const char*>();
+      if (!s || strlen(s) < 1 || strlen(s) > 31) return badRequest(req, "mqttDevName fuera de rango");
+      strncpy(c.mqttDevName, s, sizeof(c.mqttDevName) - 1);
+      c.mqttDevName[sizeof(c.mqttDevName) - 1] = '\0';
+      mqttTouched = true;
     } else if (!strcmp(key, "authPass")) {
       if (!v.is<const char*>()) return badRequest(req, "authPass invalido");
       const char* s = v.as<const char*>();
@@ -478,6 +540,7 @@ static esp_err_t apiConfigPost(httpd_req_t* req) {
       c.authPass[sizeof(c.authPass) - 1] = '\0';
     } else {
       if (!v.is<int>()) return badRequest(req, "valor no entero");
+      if (strncmp(key, "mqtt", 4) == 0) mqttTouched = true;
       if (!cfg::applyVar(key, v.as<int>())) {
         if (!camera::applyLiveVar(key, v.as<int>())) {
           return badRequest(req, "variable o valor no valido");
@@ -491,6 +554,7 @@ static esp_err_t apiConfigPost(httpd_req_t* req) {
   led::setIntensity(c.ledIntensity);
   led::setEnabled(c.ledEnabled);
   cfg::markDirty();
+  if (mqttTouched) mqtt::restart();
 
   JsonDocument r;
   r["ok"] = true;

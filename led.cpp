@@ -9,6 +9,7 @@ namespace led {
 static std::atomic<int>  gClients{0};
 static std::atomic<bool> gManual{false};
 static bool              gReady = false;
+static int               gDuty  = 0;
 static uint32_t          gManualSince = 0;
 
 static constexpr uint32_t MANUAL_SAFETY_MS = 5UL * 60UL * 1000UL;
@@ -25,11 +26,9 @@ void begin() {
 void apply() {
   if (!gReady) return;
   cfg::Data& c = cfg::get();
-  bool on = (gManual.load() || gClients.load() > 0);
-  int duty = 0;
-  if (on && c.ledIntensity > 0) {
-    duty = c.ledIntensity;
-  }
+  // Solo control manual: el stream nunca enciende el LED.
+  int duty = gManual.load() ? c.ledIntensity : 0;
+  gDuty = duty;
   ledcWrite(LED_GPIO_NUM, duty);
 }
 
@@ -57,7 +56,8 @@ void streamEnded() {
 }
 
 int  streamClients() { return gClients.load(); }
-bool isOn()          { return gManual.load() || gClients.load() > 0; }
+bool isOn()          { return gDuty > 0; }
+int  duty()          { return gDuty; }
 
 void loop() {
   if (gManual.load() && cfg::get().ledIntensity > 0) {
