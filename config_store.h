@@ -42,6 +42,12 @@ struct Data {
   char     mqttDiscPrefix[32];
   char     mqttDevName[32];
   uint16_t mqttSnapInterval;   // segundos (0 = solo bajo demanda)
+
+  // Detección de movimiento
+  bool     motionEnabled;
+  uint8_t  motionSensitivity;  // 1..100
+  uint16_t motionCooldown;     // segundos
+  uint8_t  motionRoiX, motionRoiY, motionRoiW, motionRoiH;  // porcentaje
 };
 
 void      begin();

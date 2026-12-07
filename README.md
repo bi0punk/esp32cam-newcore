@@ -19,7 +19,7 @@ stream MJPEG multi-cliente, OTA, API autenticada, UI web y métricas Prometheus.
 | F4 | TWDT, métricas Prometheus, logs en RAM, reset reason | ✅ |
 | F5 | UI completa (SPA, login con sesión, ajustes, OTA, logs) | ✅ |
 | F6 | MQTT / Home Assistant con autodescubrimiento | ✅ |
-| F7 | Detección de movimiento + ROI | ⏳ |
+| F7 | Detección de movimiento + ROI | ✅ |
 
 ## Instalación rápida
 
@@ -64,6 +64,8 @@ Credenciales por defecto: **admin / esp32cam** (cámbialas al primer uso).
 - **Watchdog**: TWDT de 30 s sobre el bucle principal y el productor de frames.
 - **MQTT / Home Assistant**: cliente con LWT, reconexión, `state`/`cmd`/`snapshot`
   y autodescubrimiento (sensores, switch LED, resolución, calidad/FPS, botones y cámara).
+- **Detección de movimiento**: diferencia de frames a 1/8 (80×60 en VGA), ROI,
+  histéresis y enfriamiento; evento MQTT + snapshot y `binary_sensor` en HA.
 - **Configuración persistente** en NVS (guardado diferido para no desgastar la flash).
 
 ## Rendimiento medido
@@ -113,6 +115,8 @@ ffplay -fflags nobuffer -flags low_delay -framedrop \
 | POST | `/api/v1/factory-reset` | reset de fábrica |
 | GET | `/api/v1/metrics` | métricas Prometheus |
 | GET | `/api/v1/logs?lines=N` | últimas líneas de log (máx. 60) |
+| GET | `/api/v1/events` | últimos eventos de movimiento |
+| POST | `/api/v1/motion/test` | dispara un evento sintético (pruebas) |
 | GET | `/stream` (:81) | MJPEG multipart |
 
 Ejemplo:
@@ -171,6 +175,23 @@ calidad y FPS, botones de captura/reinicio y cámara por snapshot.
 
 > Para probar se usó un broker temporal en `192.168.1.33:1884` (anónimo). En producción
 > apunta al Mosquitto de Home Assistant.
+
+## Detección de movimiento
+
+Se activa desde la vista **Movimiento** o por API:
+
+```bash
+curl -u admin:CLAVE -H 'Content-Type: application/json' \
+  -d '{"motionEnabled":1,"motionSensitivity":60,"motionCooldown":10,
+       "motionRoiX":0,"motionRoiY":0,"motionRoiW":100,"motionRoiH":100}' \
+  http://<ip>/api/v1/config
+```
+
+- Analiza a 2 fps: usa el último frame del hub si hay stream; si no, captura.
+- Sensibilidad 1–100 (umbral de píxeles cambiados), enfriamiento y ROI en %.
+- Al detectar: evento en `<base>/event`, `ON` en `<base>/motion` (HA lo apaga a los 10 s),
+  snapshot a `<base>/snapshot` e historial en `/api/v1/events`.
+- Prueba rápida sin moverte: `POST /api/v1/motion/test`.
 
 ## Consola serie (115200)
 
@@ -246,8 +267,9 @@ tools/gen_ui.py     generador del HTML embebido
 - **Sin TLS**: Basic auth viaja en claro; pensado para LAN de confianza (v3).
 - **ArduinoOTA experimental** (desactivado por defecto); OTA web es la vía soportada.
 - Sin MQTT/Home Assistant ni detección de movimiento (F6/F7).
-- La vista Movimiento es un marcador hasta F7.
 - MQTT sin TLS (pensado para LAN); TLS queda para más adelante.
+- La detección trabaja sobre el JPEG a 1/8; con cambios fuertes de luz conviene
+  ajustar sensibilidad o reducir el ROI.
 - La UI es una base funcional; el rediseño completo llega en F5.
 
 ## Rollback a v1

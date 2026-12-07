@@ -8,6 +8,7 @@
 #include "console.h"
 #include "ota.h"
 #include "mqtt.h"
+#include "motion.h"
 
 #include <esp_system.h>
 #include <esp_task_wdt.h>
@@ -51,6 +52,7 @@ void setup() {
 
   net::begin();
   mqtt::begin();
+  motion::begin();
 }
 
 void loop() {

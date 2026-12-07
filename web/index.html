@@ -307,11 +307,39 @@ pre.logs{margin:12px 0 0;max-height:260px;overflow:auto;background:#080a0d;borde
 
     <!-- ================= MOTION ================= -->
     <section class="view" id="view-motion">
-      <div class="card">
-        <h3 style="margin:0 0 6px">Detección de movimiento</h3>
-        <p style="color:var(--mu);font-size:13px;margin:0">Disponible en la fase F7: diferencia de frames a baja resolución,
-        editor de ROI, histéresis y eventos por MQTT.</p>
-        <div class="note">Mientras tanto, el stream y las capturas ya funcionan.</div>
+      <div class="grid2">
+        <div class="card">
+          <div class="row" style="margin-top:0"><b style="font-size:14px">Detección de movimiento</b>
+            <label class="switch"><input type="checkbox" id="moEnabled"><span class="slider"></span></label></div>
+          <label class="fld">Sensibilidad <span id="moSensVal">—</span></label>
+          <input type="range" id="moSens" min="1" max="100" step="1">
+          <label class="fld">Enfriamiento (s) <span id="moCoolVal">—</span></label>
+          <input type="range" id="moCool" min="1" max="120" step="1">
+          <div class="chips" style="margin-top:14px">
+            <div class="chip">Estado <b id="moActive">—</b></div>
+            <div class="chip">Eventos <b id="moEvents">0</b></div>
+            <div class="chip">Cambio <b id="moRatio">0%</b></div>
+            <div class="chip">Último <b id="moLast">—</b></div>
+          </div>
+          <button class="btn" id="moTest" style="margin-top:14px;width:100%">Probar evento</button>
+          <div class="note">El evento se publica por MQTT (<code>.../event</code> y <code>.../motion</code>)
+          y actualiza la cámara de Home Assistant.</div>
+        </div>
+        <div class="card">
+          <b style="font-size:14px">Zona de detección (ROI)</b>
+          <p class="hint">Arrastra sobre la imagen para definir el área.</p>
+          <canvas id="roiCanvas" width="320" height="240"
+            style="width:100%;border-radius:12px;border:1px solid var(--bd);cursor:crosshair;background:#000"></canvas>
+          <div class="row">
+            <button class="btn" id="roiFull">ROI completo</button>
+            <button class="btn primary" id="roiSave">Guardar ROI</button>
+          </div>
+          <p class="hint" id="roiInfo">—</p>
+        </div>
+      </div>
+      <div class="card" style="margin-top:16px">
+        <b style="font-size:14px">Últimos eventos</b>
+        <div id="moList" class="chips" style="margin-top:10px">—</div>
       </div>
     </section>
 
@@ -525,6 +553,7 @@ async function refresh(){
     if (S.view === 'system') fillSystem(s);
     if (S.view === 'network') fillNetwork(s);
     if (S.view === 'integrations') fillIntegrations(s);
+    if (S.view === 'motion') fillMotion(s);
     if (S.authed && !S.paused && !$('#stream').getAttribute('src')) startStream();
   } catch(e) {
     setOnline(false);
@@ -594,6 +623,100 @@ $('#ledIntensity').onchange = e => setVar({led_intensity:+e.target.value});
 $('#imgReset').onclick = () => { setVar({brightness:0,contrast:0,saturation:0,hmirror:0,vflip:0}); toast('Imagen restablecida'); };
 
 /* ---------- red ---------- */
+/* ---------- movimiento ---------- */
+let roiState = {x:0,y:0,w:100,h:100};
+let roiDrag = null, roiImg = null, roiLoaded = false, roiDirty = false;
+const roiCv = $('#roiCanvas'), roiCtx = roiCv.getContext('2d');
+
+function drawRoi(){
+  roiCtx.clearRect(0,0,roiCv.width,roiCv.height);
+  if (roiImg) roiCtx.drawImage(roiImg,0,0,roiCv.width,roiCv.height);
+  else { roiCtx.fillStyle='#0a0c0f'; roiCtx.fillRect(0,0,roiCv.width,roiCv.height); }
+  const x=roiState.x/100*roiCv.width, y=roiState.y/100*roiCv.height;
+  const w=roiState.w/100*roiCv.width, h=roiState.h/100*roiCv.height;
+  roiCtx.fillStyle='rgba(255,122,24,.12)'; roiCtx.fillRect(x,y,w,h);
+  roiCtx.strokeStyle='#ff7a18'; roiCtx.lineWidth=2; roiCtx.strokeRect(x,y,w,h);
+  $('#roiInfo').textContent = `x ${Math.round(roiState.x)}% · y ${Math.round(roiState.y)}% · `
+    + `${Math.round(roiState.w)}×${Math.round(roiState.h)}%`;
+}
+function loadRoiImage(){
+  const im = new Image();
+  im.onload = () => { roiImg = im; drawRoi(); };
+  im.src = '/api/v1/snapshot?t=' + Date.now();
+}
+function roiPos(e){
+  const r = roiCv.getBoundingClientRect();
+  return { x: Math.max(0, Math.min(100, (e.clientX-r.left)/r.width*100)),
+           y: Math.max(0, Math.min(100, (e.clientY-r.top)/r.height*100)) };
+}
+roiCv.addEventListener('pointerdown', e => { roiDrag = roiPos(e); roiCv.setPointerCapture(e.pointerId); });
+roiCv.addEventListener('pointermove', e => {
+  if (!roiDrag) return;
+  const p = roiPos(e);
+  roiState = {
+    x: Math.min(roiDrag.x, p.x), y: Math.min(roiDrag.y, p.y),
+    w: Math.abs(p.x-roiDrag.x), h: Math.abs(p.y-roiDrag.y)
+  };
+  roiDirty = true; drawRoi();
+});
+roiCv.addEventListener('pointerup', () => {
+  roiDrag = null;
+  if (roiState.w < 5) roiState.w = 5;
+  if (roiState.h < 5) roiState.h = 5;
+  drawRoi();
+});
+$('#roiFull').onclick = () => { roiState = {x:0,y:0,w:100,h:100}; roiDirty=true; drawRoi(); };
+$('#roiSave').onclick = async () => {
+  await setVar({
+    motionRoiX: Math.round(roiState.x), motionRoiY: Math.round(roiState.y),
+    motionRoiW: Math.max(5,Math.round(roiState.w)), motionRoiH: Math.max(5,Math.round(roiState.h))
+  });
+  roiDirty = false;
+  toast('ROI guardada');
+};
+$('#moEnabled').onchange = e => setVar({motionEnabled: e.target.checked ? 1 : 0});
+$('#moSens').oninput = e => $('#moSensVal').textContent = e.target.value;
+$('#moSens').onchange = e => setVar({motionSensitivity:+e.target.value});
+$('#moCool').oninput = e => $('#moCoolVal').textContent = e.target.value;
+$('#moCool').onchange = e => setVar({motionCooldown:+e.target.value});
+$('#moTest').onclick = async () => {
+  try { await api('/api/v1/motion/test', {method:'POST'}); toast('Evento de prueba enviado'); }
+  catch(e) { toast('Error: ' + e.message, true); }
+  setTimeout(refresh, 800);
+};
+
+async function fillMotion(s){
+  const m = s.motion, c = s.config;
+  $('#moEnabled').checked = !!c.motionEnabled;
+  $('#moSens').value = c.motionSensitivity; $('#moSensVal').textContent = c.motionSensitivity;
+  $('#moCool').value = c.motionCooldown; $('#moCoolVal').textContent = c.motionCooldown;
+  $('#moActive').textContent = m.enabled ? (m.active ? 'movimiento' : 'en reposo') : 'desactivado';
+  $('#moEvents').textContent = m.events;
+  $('#moRatio').textContent = m.ratio + '%';
+  if (m.last_ms) {
+    const age = Math.max(0, Math.round(s.uptime*1000 - m.last_ms)/1000);
+    $('#moLast').textContent = 'hace ' + age + ' s';
+  } else $('#moLast').textContent = '—';
+  if (!roiDrag && !roiDirty) {
+    roiState = {x:c.motionRoiX, y:c.motionRoiY, w:c.motionRoiW, h:c.motionRoiH};
+    drawRoi();
+  }
+  if (!roiLoaded) { roiLoaded = true; loadRoiImage(); }
+  try {
+    const r = await api('/api/v1/events');
+    const list = $('#moList');
+    if (!r.events.length) { list.textContent = 'Sin eventos todavía'; return; }
+    list.innerHTML = '';
+    r.events.forEach(ev => {
+      const el = document.createElement('div');
+      el.className = 'chip';
+      const age = Math.max(0, Math.round(s.uptime*1000 - ev.ms)/1000);
+      el.innerHTML = 'hace ' + age + ' s · <b>' + ev.ratio + '%</b>';
+      list.appendChild(el);
+    });
+  } catch(e) {}
+}
+
 function fillIntegrations(s){
   const c = s.config, m = s.mqtt;
   const ae = document.activeElement;

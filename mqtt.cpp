@@ -3,6 +3,7 @@
 #include "config_store.h"
 #include "camera_service.h"
 #include "frame_hub.h"
+#include "motion.h"
 #include "led.h"
 #include "net_wifi.h"
 #include "log.h"
@@ -21,12 +22,17 @@ static char     gTopicAvail[64];
 static char     gTopicState[64];
 static char     gTopicCmd[64];
 static char     gTopicSnap[64];
+static char     gTopicEvent[64];
+static char     gTopicMotion[64];
 static char     gError[64] = "";
 static uint32_t gLastTry = 0;
 static uint32_t gLastState = 0;
 static uint32_t gLastSnap = 0;
 static uint32_t gRebootAt = 0;
 static bool     gWasEnabled = false;
+static volatile bool    gPendingEvent = false;
+static volatile bool    gPendingSnap  = false;
+static volatile uint8_t gEventRatio   = 0;
 
 static constexpr uint16_t MQTT_BUF = 32768;
 static constexpr uint32_t RECONNECT_MS = 5000;
@@ -38,6 +44,8 @@ static void buildTopics() {
   snprintf(gTopicState, sizeof(gTopicState), "%s/state", c.mqttBase);
   snprintf(gTopicCmd,   sizeof(gTopicCmd),   "%s/cmd", c.mqttBase);
   snprintf(gTopicSnap,  sizeof(gTopicSnap),  "%s/snapshot", c.mqttBase);
+  snprintf(gTopicEvent, sizeof(gTopicEvent), "%s/event", c.mqttBase);
+  snprintf(gTopicMotion,sizeof(gTopicMotion),"%s/motion", c.mqttBase);
 }
 
 static void addDevice(JsonDocument& d) {
@@ -121,6 +129,36 @@ static void publishDiscovery() {
     d["entity_category"] = "diagnostic";
     addDevice(d);
     publishEntity("binary_sensor", "camera", d);
+  }
+
+  // --- binario: movimiento ---
+  {
+    JsonDocument d;
+    d["name"] = "Movimiento";
+    char uid[64]; snprintf(uid, sizeof(uid), "%s_motion", c.mqttBase);
+    d["unique_id"] = uid;
+    d["state_topic"] = gTopicMotion;
+    d["payload_on"] = "ON";
+    d["payload_off"] = "OFF";
+    d["off_delay"] = 10;
+    d["device_class"] = "motion";
+    d["icon"] = "mdi:motion-sensor";
+    addDevice(d);
+    publishEntity("binary_sensor", "motion", d);
+  }
+
+  // --- sensor: eventos de movimiento ---
+  {
+    JsonDocument d;
+    d["name"] = "Eventos";
+    char uid[64]; snprintf(uid, sizeof(uid), "%s_events", c.mqttBase);
+    d["unique_id"] = uid;
+    d["state_topic"] = gTopicState;
+    d["value_template"] = "{{value_json.motion_events}}";
+    d["icon"] = "mdi:counter";
+    d["entity_category"] = "diagnostic";
+    addDevice(d);
+    publishEntity("sensor", "events", d);
   }
 
   // --- switch LED ---
@@ -307,6 +345,7 @@ void publishState() {
   d["fps_target"] = c.fps;
   d["led"]        = led::isOn() ? "ON" : "OFF";
   d["camera"]     = camera::ready() ? "ON" : "OFF";
+  d["motion_events"] = motion::state().events;
   d["fw"]         = FW_VERSION;
 
   String out;
@@ -427,6 +466,24 @@ void loop() {
 
   gClient.loop();
 
+  if (gPendingEvent) {
+    gPendingEvent = false;
+    JsonDocument ev;
+    ev["motion"] = true;
+    ev["ratio"]  = gEventRatio;
+    ev["ts"]     = millis() / 1000;
+    String out;
+    serializeJson(ev, out);
+    gClient.publish(gTopicEvent, out.c_str(), false);
+    gClient.publish(gTopicMotion, "ON", false);
+    LOGF("[mqtt] evento publicado (%u%%)", gEventRatio);
+  }
+
+  if (gPendingSnap) {
+    gPendingSnap = false;
+    publishSnapshot();
+  }
+
   if (millis() - gLastState >= STATE_MS) {
     publishState();
   }
@@ -443,6 +500,15 @@ void loop() {
     delay(100);
     ESP.restart();
   }
+}
+
+void requestEvent(uint8_t ratio) {
+  gEventRatio = ratio;
+  gPendingEvent = true;
+}
+
+void requestSnapshot() {
+  gPendingSnap = true;
 }
 
 bool connected() { return gClient.connected(); }

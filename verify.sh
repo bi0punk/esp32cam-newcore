@@ -24,6 +24,7 @@ check "captura JPEG"            bash -c "curl -fsS --max-time 10 -u '$AUTH' 'htt
 check "snapshot API"            bash -c "curl -fsS --max-time 10 -u '$AUTH' 'http://$IP/api/v1/snapshot' -o /tmp/snap.jpg && file /tmp/snap.jpg | grep -q JPEG"
 check "stream :81"              bash -c "curl -fsS --max-time 4 -u '$AUTH' 'http://$IP:81/stream' -o /tmp/stream.mjpg; [ \$(grep -c $'\xff\xd8' /tmp/stream.mjpg 2>/dev/null || echo 0) -gt 0 ] || [ -s /tmp/stream.mjpg ]"
 check "info hub"                bash -c "curl -fsS --max-time 5 -u '$AUTH' 'http://$IP/api/v1/status' | grep -q '\"hub\"'"
+check "info motion"             bash -c "curl -fsS --max-time 5 -u '$AUTH' 'http://$IP/api/v1/status' | grep -q '\"motion\"'"
 check "info MQTT"               bash -c "curl -fsS --max-time 5 -u '$AUTH' 'http://$IP/api/v1/status' | grep -q '\"mqtt\"'"
 check "info OTA"                bash -c "curl -fsS --max-time 5 -u '$AUTH' 'http://$IP/api/v1/status' | grep -q '\"ota\"'"
 
