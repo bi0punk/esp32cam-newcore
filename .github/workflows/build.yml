@@ -46,5 +46,5 @@ jobs:
         with:
           name: esp32cam-firmware
           path: |
-            build/esp32cam-v2.ino.bin
-            build/esp32cam-v2.ino.merged.bin
+            build/esp32cam-newcore.ino.bin
+            build/esp32cam-newcore.ino.merged.bin
