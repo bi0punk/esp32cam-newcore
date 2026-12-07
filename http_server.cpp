@@ -23,8 +23,16 @@ namespace httpd {
 static httpd_handle_t gApi = nullptr;
 static httpd_handle_t gStream = nullptr;
 static char gError[80] = "";
-static char gSid[33] = "";
-static char gCookieHdr[96] = "";
+static constexpr int      SESSION_MAX    = 4;
+static constexpr uint32_t SESSION_TTL_S  = 12UL * 3600UL;
+
+struct Session {
+  char     token[33];
+  uint32_t expires;   // millis
+  bool     used;
+};
+static Session gSessions[SESSION_MAX];
+static portMUX_TYPE gSessMux = portMUX_INITIALIZER_UNLOCKED;
 
 static const char* BOUNDARY = "123456789000000000000987654321";
 static const char* STREAM_CT = "multipart/x-mixed-replace;boundary=123456789000000000000987654321";
@@ -76,19 +84,90 @@ static bool checkBasic(httpd_req_t* req) {
   return !strcmp(cred, cfg::get().authUser) && !strcmp(colon + 1, cfg::get().authPass);
 }
 
-static bool checkCookie(httpd_req_t* req) {
+static bool getCookieSid(httpd_req_t* req, char* out, size_t n) {
   char hdr[256];
   if (httpd_req_get_hdr_value_str(req, "Cookie", hdr, sizeof(hdr)) != ESP_OK) return false;
   const char* p = strstr(hdr, "sid=");
   if (!p) return false;
   p += 4;
-  return strncmp(p, gSid, strlen(gSid)) == 0;
+  size_t i = 0;
+  while (*p && *p != ';' && i + 1 < n) out[i++] = *p++;
+  out[i] = '\0';
+  return i > 0;
+}
+
+static void makeToken(char* out, size_t n) {
+  snprintf(out, n, "%08x%08x%08x%08x",
+           (unsigned)esp_random(), (unsigned)esp_random(),
+           (unsigned)esp_random(), (unsigned)esp_random());
+}
+
+static bool createSession(char* out, size_t n) {
+  uint32_t now = millis() ? millis() : 1;
+  portENTER_CRITICAL(&gSessMux);
+  int slot = -1, oldestIdx = 0;
+  uint32_t oldest = 0xFFFFFFFF;
+  for (int i = 0; i < SESSION_MAX; i++) {
+    if (gSessions[i].used && (int32_t)(gSessions[i].expires - now) <= 0) {
+      gSessions[i].used = false;
+    }
+    if (!gSessions[i].used) { slot = i; break; }
+    if (gSessions[i].expires < oldest) { oldest = gSessions[i].expires; oldestIdx = i; }
+  }
+  if (slot < 0) slot = oldestIdx;
+  makeToken(gSessions[slot].token, sizeof(gSessions[slot].token));
+  gSessions[slot].expires = now + SESSION_TTL_S * 1000UL;
+  gSessions[slot].used = true;
+  snprintf(out, n, "%s", gSessions[slot].token);
+  portEXIT_CRITICAL(&gSessMux);
+  return true;
+}
+
+static bool sessionValid(const char* tok) {
+  if (!tok || !*tok) return false;
+  uint32_t now = millis() ? millis() : 1;
+  bool ok = false;
+  portENTER_CRITICAL(&gSessMux);
+  for (int i = 0; i < SESSION_MAX; i++) {
+    if (gSessions[i].used && !strcmp(gSessions[i].token, tok)) {
+      if ((int32_t)(gSessions[i].expires - now) > 0) ok = true;
+      else gSessions[i].used = false;
+      break;
+    }
+  }
+  portEXIT_CRITICAL(&gSessMux);
+  return ok;
+}
+
+static void dropSession(const char* tok) {
+  if (!tok || !*tok) return;
+  portENTER_CRITICAL(&gSessMux);
+  for (int i = 0; i < SESSION_MAX; i++) {
+    if (gSessions[i].used && !strcmp(gSessions[i].token, tok)) {
+      gSessions[i].used = false;
+      break;
+    }
+  }
+  portEXIT_CRITICAL(&gSessMux);
+}
+
+static bool checkCookie(httpd_req_t* req) {
+  char sid[40];
+  return getCookieSid(req, sid, sizeof(sid)) && sessionValid(sid);
+}
+
+static void setSessionCookie(httpd_req_t* req, const char* token, uint32_t maxAge) {
+  static char cookie[140];
+  snprintf(cookie, sizeof(cookie),
+           "sid=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%u", token, maxAge);
+  httpd_resp_set_hdr(req, "Set-Cookie", cookie);
 }
 
 static bool authorized(httpd_req_t* req) {
   if (checkCookie(req)) return true;
   if (checkBasic(req)) {
-    httpd_resp_set_hdr(req, "Set-Cookie", gCookieHdr);
+    char tok[33];
+    if (createSession(tok, sizeof(tok))) setSessionCookie(req, tok, SESSION_TTL_S);
     return true;
   }
   return false;
@@ -104,7 +183,12 @@ static esp_err_t deny(httpd_req_t* req) {
 static esp_err_t sendJson(httpd_req_t* req, JsonDocument& doc, int code = 200) {
   String out;
   serializeJson(doc, out);
-  httpd_resp_set_status(req, code == 200 ? "200 OK" : (code == 400 ? "400 Bad Request" : "500 Internal Server Error"));
+  const char* st = "500 Internal Server Error";
+  if (code == 200) st = "200 OK";
+  else if (code == 400) st = "400 Bad Request";
+  else if (code == 401) st = "401 Unauthorized";
+  else if (code == 503) st = "503 Service Unavailable";
+  httpd_resp_set_status(req, st);
   httpd_resp_set_type(req, "application/json");
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
   return httpd_resp_send(req, out.c_str(), out.length());
@@ -254,8 +338,50 @@ static void addConfigJson(JsonDocument& d) {
 // ---------------------------------------------------------------------------
 // Handlers
 // ---------------------------------------------------------------------------
+static esp_err_t apiLogin(httpd_req_t* req) {
+  int len = 0;
+  char* body = readBody(req, &len);
+  if (!body) return badRequest(req, "body invalido");
+
+  JsonDocument d;
+  DeserializationError err = deserializeJson(d, body);
+  free(body);
+  if (err) return badRequest(req, "json invalido");
+
+  const char* user = d["user"] | "";
+  const char* pass = d["pass"] | "";
+
+  if (strcmp(user, cfg::get().authUser) != 0 || strcmp(pass, cfg::get().authPass) != 0) {
+    delay(500);   // frena fuerza bruta
+    JsonDocument r;
+    r["ok"] = false;
+    r["error"] = "credenciales invalidas";
+    return sendJson(req, r, 401);
+  }
+
+  char tok[33];
+  createSession(tok, sizeof(tok));
+  setSessionCookie(req, tok, SESSION_TTL_S);
+
+  JsonDocument r;
+  r["ok"] = true;
+  r["user"] = cfg::get().authUser;
+  r["expires"] = SESSION_TTL_S;
+  return sendJson(req, r);
+}
+
+static esp_err_t apiLogout(httpd_req_t* req) {
+  char sid[40];
+  if (getCookieSid(req, sid, sizeof(sid))) dropSession(sid);
+  setSessionCookie(req, "", 0);
+
+  JsonDocument r;
+  r["ok"] = true;
+  return sendJson(req, r);
+}
+
 static esp_err_t indexHandler(httpd_req_t* req) {
-  if (!authorized(req)) return deny(req);
+  // Público: la propia página muestra el formulario de login si hace falta.
   httpd_resp_set_type(req, "text/html; charset=utf-8");
   httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
   return httpd_resp_send(req, UI_INDEX_HTML, HTTPD_RESP_USE_STRLEN);
@@ -716,14 +842,6 @@ static void addRoute(httpd_handle_t h, const char* uri, httpd_method_t method,
 bool begin() {
   if (gApi && gStream) return true;
 
-  // token de sesión (cookie compartida entre puertos)
-  if (gSid[0] == '\0') {
-    uint32_t a = esp_random(), b = esp_random();
-    snprintf(gSid, sizeof(gSid), "%08x%08x", (unsigned)a, (unsigned)b);
-    snprintf(gCookieHdr, sizeof(gCookieHdr),
-             "sid=%s; Path=/; HttpOnly; SameSite=Strict", gSid);
-  }
-
   if (!gApi) {
     httpd_config_t cfgApi = HTTPD_DEFAULT_CONFIG();
     cfgApi.server_port        = HTTP_PORT;
@@ -744,6 +862,8 @@ bool begin() {
     addRoute(gApi, "/capture",             HTTP_GET,  captureHandler);
     addRoute(gApi, "/control",             HTTP_GET,  controlHandler);
     addRoute(gApi, "/healthz",             HTTP_GET,  healthzHandler);
+    addRoute(gApi, "/api/v1/login",        HTTP_POST, apiLogin);
+    addRoute(gApi, "/api/v1/logout",       HTTP_POST, apiLogout);
     addRoute(gApi, "/api/v1/status",       HTTP_GET,  apiStatusHandler);
     addRoute(gApi, "/api/v1/config",       HTTP_GET,  apiConfigGet);
     addRoute(gApi, "/api/v1/config",       HTTP_POST, apiConfigPost);
