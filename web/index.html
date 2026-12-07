@@ -75,6 +75,7 @@ main{min-width:0;padding:20px 24px 90px;max-width:1180px;margin:0 auto;width:100
 .btn:hover{border-color:var(--ac);color:var(--ac)}
 .btn.primary{background:var(--ac);border-color:var(--ac);color:var(--on)}
 .btn.primary:hover{background:var(--ac2);color:var(--on)}
+.btn.active{background:var(--ac);border-color:var(--ac);color:var(--on)}
 .btn.danger{color:var(--er);border-color:rgba(255,92,92,.35)}
 .btn svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8}
 
@@ -316,13 +317,43 @@ pre.logs{margin:12px 0 0;max-height:260px;overflow:auto;background:#080a0d;borde
 
     <!-- ================= INTEGRATIONS ================= -->
     <section class="view" id="view-integrations">
-      <div class="card">
-        <h3 style="margin:0 0 6px">Integraciones</h3>
-        <p style="color:var(--mu);font-size:13px;margin:0">MQTT y autodescubrimiento de Home Assistant llegan en la fase F6.</p>
-        <div class="kv" style="margin-top:12px"><span>HTTP API</span><b>activa</b></div>
-        <div class="kv"><span>Prometheus</span><b>/api/v1/metrics</b></div>
-        <div class="kv"><span>Stream MJPEG</span><b>:81/stream</b></div>
-        <div class="note">Ya puedes integrarlo en Home Assistant como cámara MJPEG genérica usando la URL del stream con autenticación.</div>
+      <div class="grid2">
+        <div class="card">
+          <div class="row" style="margin-top:0">
+            <b style="font-size:14px">Broker MQTT</b>
+            <label class="switch"><input type="checkbox" id="mqEnabled"><span class="slider"></span></label>
+          </div>
+          <label class="fld">Host</label>
+          <input type="text" id="mqHost" placeholder="192.168.1.10">
+          <label class="fld">Puerto</label>
+          <input type="text" id="mqPort" placeholder="1883">
+          <label class="fld">Usuario</label>
+          <input type="text" id="mqUser" autocomplete="off">
+          <label class="fld">Contraseña <span style="font-weight:400">(vacío = no cambiar)</span></label>
+          <input type="password" id="mqPass" autocomplete="new-password">
+          <label class="fld">Topic base</label>
+          <input type="text" id="mqBase" placeholder="esp32cam">
+          <label class="fld">Prefijo de descubrimiento</label>
+          <input type="text" id="mqDiscPrefix" placeholder="homeassistant">
+          <label class="fld">Nombre del dispositivo</label>
+          <input type="text" id="mqDevName" placeholder="ESP32-CAM">
+          <div class="row"><span style="font-size:13px">Descubrimiento HA</span>
+            <label class="switch"><input type="checkbox" id="mqDisc"><span class="slider"></span></label></div>
+          <label class="fld">Snapshot automático (segundos, 0 = solo bajo demanda)</label>
+          <input type="text" id="mqSnap" placeholder="0">
+          <button class="btn primary" id="mqSave" style="margin-top:16px;width:100%">Guardar y conectar</button>
+        </div>
+        <div class="card">
+          <div class="kv"><span>Estado</span><b id="mqStatus">—</b></div>
+          <div class="kv"><span>Broker</span><b id="mqBroker">—</b></div>
+          <div class="kv"><span>Último error</span><b id="mqError" style="font-size:11px">—</b></div>
+          <div class="kv"><span>Topic de estado</span><b id="mqTState" style="font-size:11px">—</b></div>
+          <div class="kv"><span>Topic de comandos</span><b id="mqTCmd" style="font-size:11px">—</b></div>
+          <div class="note">Home Assistant: con el descubrimiento activo aparecerán sensores, el switch del LED,
+          la resolución, calidad/FPS, botones y una cámara por snapshot.</div>
+          <div class="note">Prueba rápida con Mosquitto:
+            <br><code>mosquitto_pub -h HOST -t esp32cam/cmd -m '{"led":true}'</code></div>
+        </div>
       </div>
     </section>
   </main>
@@ -478,6 +509,10 @@ async function refresh(){
     $('#lFpsT').textContent = s.config.fps;
     $('#lUp').textContent = s.uptime + ' s';
 
+    const ledOn = !!(s.config.led_on && s.config.led_intensity > 0);
+    $('#ledBtn').classList.toggle('active', ledOn);
+    $('#ledBtn').setAttribute('aria-pressed', ledOn ? 'true' : 'false');
+
     const now = performance.now();
     if (lastT && s.camera.frames >= lastFrames) {
       S.fpsHist.push((s.camera.frames - lastFrames) * 1000 / (now - lastT));
@@ -489,6 +524,7 @@ async function refresh(){
     syncControls(s.config);
     if (S.view === 'system') fillSystem(s);
     if (S.view === 'network') fillNetwork(s);
+    if (S.view === 'integrations') fillIntegrations(s);
     if (S.authed && !S.paused && !$('#stream').getAttribute('src')) startStream();
   } catch(e) {
     setOnline(false);
@@ -558,6 +594,44 @@ $('#ledIntensity').onchange = e => setVar({led_intensity:+e.target.value});
 $('#imgReset').onclick = () => { setVar({brightness:0,contrast:0,saturation:0,hmirror:0,vflip:0}); toast('Imagen restablecida'); };
 
 /* ---------- red ---------- */
+function fillIntegrations(s){
+  const c = s.config, m = s.mqtt;
+  const ae = document.activeElement;
+  if (ae !== $('#mqHost')) $('#mqHost').value = c.mqttHost;
+  if (ae !== $('#mqPort')) $('#mqPort').value = c.mqttPort;
+  if (ae !== $('#mqUser')) $('#mqUser').value = c.mqttUser;
+  if (ae !== $('#mqBase')) $('#mqBase').value = c.mqttBase;
+  if (ae !== $('#mqDiscPrefix')) $('#mqDiscPrefix').value = c.mqttDiscPrefix;
+  if (ae !== $('#mqDevName')) $('#mqDevName').value = c.mqttDevName;
+  if (ae !== $('#mqSnap')) $('#mqSnap').value = c.mqttSnapInterval;
+  $('#mqEnabled').checked = !!c.mqttEnabled;
+  $('#mqDisc').checked = !!c.mqttDisc;
+  $('#mqStatus').textContent = !c.mqttEnabled ? 'desactivado' : (m.connected ? 'conectado' : 'desconectado');
+  $('#mqBroker').textContent = c.mqttHost + ':' + c.mqttPort;
+  $('#mqError').textContent = m.error || '—';
+  $('#mqTState').textContent = c.mqttBase + '/state';
+  $('#mqTCmd').textContent = c.mqttBase + '/cmd';
+}
+$('#mqSave').onclick = async () => {
+  const patch = {
+    mqttEnabled: $('#mqEnabled').checked ? 1 : 0,
+    mqttHost: $('#mqHost').value.trim(),
+    mqttPort: +$('#mqPort').value || 1883,
+    mqttUser: $('#mqUser').value.trim(),
+    mqttBase: $('#mqBase').value.trim() || 'esp32cam',
+    mqttDiscPrefix: $('#mqDiscPrefix').value.trim() || 'homeassistant',
+    mqttDevName: $('#mqDevName').value.trim() || 'ESP32-CAM',
+    mqttDisc: $('#mqDisc').checked ? 1 : 0,
+    mqttSnapInterval: +$('#mqSnap').value || 0
+  };
+  const pass = $('#mqPass').value;
+  if (pass) patch.mqttPass = pass;
+  await setVar(patch);
+  $('#mqPass').value = '';
+  toast('Configuración MQTT guardada');
+  setTimeout(refresh, 1500);
+};
+
 function fillNetwork(s){
   $('#nSsid').textContent = s.config.ssid;
   $('#nIp').textContent = s.ip;
@@ -648,13 +722,16 @@ $('#pauseBtn').onclick = () => {
   $('#videoBox').classList.toggle('off', S.paused);
   if (S.paused) stopStream(); else startStream();
 };
-$('#ledBtn').onclick = () => {
+$('#ledBtn').onclick = async () => {
   if (!S.status) return;
-  const on = !S.status.config.led_enabled;
+  const ledOn = !!(S.status.config.led_on && S.status.config.led_intensity > 0);
+  const on = !ledOn;
   const patch = {led_enabled: on ? 1 : 0};
   if (on && !S.status.config.led_intensity) patch.led_intensity = 200;
-  setVar(patch);
+  await setVar(patch);
+  $('#ledBtn').classList.toggle('active', on);
   toast(on ? 'LED encendido' : 'LED apagado');
+  setTimeout(refresh, 250);
 };
 
 /* ---------- arranque ---------- */

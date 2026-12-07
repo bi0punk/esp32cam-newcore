@@ -7,6 +7,7 @@
 #include "frame_hub.h"
 #include "console.h"
 #include "ota.h"
+#include "mqtt.h"
 
 #include <esp_system.h>
 #include <esp_task_wdt.h>
@@ -49,6 +50,7 @@ void setup() {
   esp_task_wdt_add(nullptr);
 
   net::begin();
+  mqtt::begin();
 }
 
 void loop() {
@@ -70,6 +72,7 @@ void loop() {
     ota::loop();
   }
 
+  mqtt::loop();
   camera::loop();
   led::loop();
   cfg::loop();

@@ -39,6 +39,16 @@ static void defaults() {
   g.ledEnabled   = false;
   g.ledIntensity = 0;
   g.otaArduino   = false;
+  g.mqttEnabled  = false;
+  copyStr(g.mqttHost, sizeof(g.mqttHost), "192.168.1.33");
+  g.mqttPort     = 1883;
+  g.mqttUser[0]  = '\0';
+  g.mqttPass[0]  = '\0';
+  copyStr(g.mqttBase, sizeof(g.mqttBase), "esp32cam");
+  g.mqttDisc     = true;
+  copyStr(g.mqttDiscPrefix, sizeof(g.mqttDiscPrefix), "homeassistant");
+  copyStr(g.mqttDevName, sizeof(g.mqttDevName), "ESP32-CAM");
+  g.mqttSnapInterval = 0;
 }
 
 static void clampValues() {
@@ -55,6 +65,11 @@ static void clampValues() {
   if (g.ssid[0]     == '\0') copyStr(g.ssid,     sizeof(g.ssid),     DEF_WIFI_SSID);
   if (g.authUser[0] == '\0') copyStr(g.authUser, sizeof(g.authUser), DEF_AUTH_USER);
   if (g.apPass[0]   == '\0') copyStr(g.apPass,   sizeof(g.apPass),   DEF_AP_PASS);
+  if (g.mqttHost[0] == '\0') copyStr(g.mqttHost, sizeof(g.mqttHost), "192.168.1.33");
+  if (g.mqttBase[0] == '\0') copyStr(g.mqttBase, sizeof(g.mqttBase), "esp32cam");
+  if (g.mqttDiscPrefix[0] == '\0') copyStr(g.mqttDiscPrefix, sizeof(g.mqttDiscPrefix), "homeassistant");
+  if (g.mqttDevName[0] == '\0') copyStr(g.mqttDevName, sizeof(g.mqttDevName), "ESP32-CAM");
+  if (g.mqttPort == 0) g.mqttPort = 1883;
 }
 
 void begin() {
@@ -90,6 +105,16 @@ void begin() {
   g.ledEnabled   = prefs.getBool("led", false);
   g.ledIntensity = prefs.getUChar("ledi", 0);
   g.otaArduino   = prefs.getBool("otaa", false);
+  g.mqttEnabled  = prefs.getBool("mqen", false);
+  copyStr(g.mqttHost, sizeof(g.mqttHost), prefs.getString("mqhost", "192.168.1.33"));
+  g.mqttPort     = prefs.getUShort("mqport", 1883);
+  copyStr(g.mqttUser, sizeof(g.mqttUser), prefs.getString("mquser", ""));
+  copyStr(g.mqttPass, sizeof(g.mqttPass), prefs.getString("mqpass", ""));
+  copyStr(g.mqttBase, sizeof(g.mqttBase), prefs.getString("mqbase", "esp32cam"));
+  g.mqttDisc     = prefs.getBool("mqdisc", true);
+  copyStr(g.mqttDiscPrefix, sizeof(g.mqttDiscPrefix), prefs.getString("mqpref", "homeassistant"));
+  copyStr(g.mqttDevName, sizeof(g.mqttDevName), prefs.getString("mqname", "ESP32-CAM"));
+  g.mqttSnapInterval = prefs.getUShort("mqsnap", 0);
 
   clampValues();
 }
@@ -115,6 +140,16 @@ bool save() {
   prefs.putBool("led", g.ledEnabled);
   prefs.putUChar("ledi", g.ledIntensity);
   prefs.putBool("otaa", g.otaArduino);
+  prefs.putBool("mqen", g.mqttEnabled);
+  prefs.putString("mqhost", g.mqttHost);
+  prefs.putUShort("mqport", g.mqttPort);
+  prefs.putString("mquser", g.mqttUser);
+  prefs.putString("mqpass", g.mqttPass);
+  prefs.putString("mqbase", g.mqttBase);
+  prefs.putBool("mqdisc", g.mqttDisc);
+  prefs.putString("mqpref", g.mqttDiscPrefix);
+  prefs.putString("mqname", g.mqttDevName);
+  prefs.putUShort("mqsnap", g.mqttSnapInterval);
   gDirty = false;
   return true;
 }
@@ -177,6 +212,18 @@ bool applyVar(const char* var, int value) {
   } else if (!strcmp(var, "otaArduino")) {
     if (value != 0 && value != 1) return false;
     g.otaArduino = value;
+  } else if (!strcmp(var, "mqttEnabled")) {
+    if (value != 0 && value != 1) return false;
+    g.mqttEnabled = value;
+  } else if (!strcmp(var, "mqttPort")) {
+    if (value < 1 || value > 65535) return false;
+    g.mqttPort = (uint16_t)value;
+  } else if (!strcmp(var, "mqttDisc")) {
+    if (value != 0 && value != 1) return false;
+    g.mqttDisc = value;
+  } else if (!strcmp(var, "mqttSnapInterval")) {
+    if (value < 0 || value > 3600) return false;
+    g.mqttSnapInterval = (uint16_t)value;
   } else {
     return false;
   }

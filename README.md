@@ -18,7 +18,7 @@ stream MJPEG multi-cliente, OTA, API autenticada, UI web y métricas Prometheus.
 | F3 | FrameHub: productor único, 3 clientes, captura instantánea | ✅ |
 | F4 | TWDT, métricas Prometheus, logs en RAM, reset reason | ✅ |
 | F5 | UI completa (SPA, login con sesión, ajustes, OTA, logs) | ✅ |
-| F6 | MQTT / Home Assistant | ⏳ |
+| F6 | MQTT / Home Assistant con autodescubrimiento | ✅ |
 | F7 | Detección de movimiento + ROI | ⏳ |
 
 ## Instalación rápida
@@ -62,6 +62,8 @@ Credenciales por defecto: **admin / esp32cam** (cámbialas al primer uso).
 - **Observabilidad**: `/healthz`, `/api/v1/metrics` (Prometheus), `/api/v1/logs`
   (ring de 60 líneas en RAM), contador de arranques, motivo de reinicio y heap mínimo.
 - **Watchdog**: TWDT de 30 s sobre el bucle principal y el productor de frames.
+- **MQTT / Home Assistant**: cliente con LWT, reconexión, `state`/`cmd`/`snapshot`
+  y autodescubrimiento (sensores, switch LED, resolución, calidad/FPS, botones y cámara).
 - **Configuración persistente** en NVS (guardado diferido para no desgastar la flash).
 
 ## Rendimiento medido
@@ -131,6 +133,44 @@ curl -u admin:esp32cam 'http://<ip>/api/v1/logs?lines=40'
 Métricas: uptime, heap libre/mínimo, PSRAM, RSSI, estado de cámara, frames,
 fallos, fps del hub, publicados, drops, clientes, motivo de reinicio y arranques.
 La UI incluye un panel "Sistema" con uptime, reset, heap mínimo y visor de logs.
+
+## MQTT / Home Assistant
+
+Se configura desde **Integraciones** en la UI o por API:
+
+```bash
+curl -u admin:CLAVE -H 'Content-Type: application/json' \
+  -d '{"mqttEnabled":1,"mqttHost":"192.168.1.10","mqttPort":1883,
+       "mqttUser":"user","mqttPass":"pass","mqttBase":"esp32cam",
+       "mqttDisc":1,"mqttSnapInterval":0}' \
+  http://<ip>/api/v1/config
+```
+
+Topics:
+
+| Topic | Contenido |
+|---|---|
+| `<base>/availability` | `online` / `offline` (LWT, retained) |
+| `<base>/state` | JSON con ip, rssi, heap, psram, uptime, fps, clientes, drops, resolución, calidad, LED, cámara |
+| `<base>/snapshot` | JPEG bajo demanda (o cada `mqttSnapInterval` s) |
+| `<base>/cmd` | Comandos JSON |
+
+Comandos:
+
+```bash
+mosquitto_pub -h HOST -t esp32cam/cmd -m '{"led":true}'
+mosquitto_pub -h HOST -t esp32cam/cmd -m '{"resolution":6,"quality":16}'
+mosquitto_pub -h HOST -t esp32cam/cmd -m '{"fps":15}'
+mosquitto_pub -h HOST -t esp32cam/cmd -m '{"snapshot":true}'
+mosquitto_pub -h HOST -t esp32cam/cmd -m '{"reboot":true}'
+```
+
+Descubrimiento HA (`homeassistant/...`, retained): sensores RSSI/FPS/heap/uptime/
+clientes/drops, binario de cámara, switch del LED, select de resolución, números de
+calidad y FPS, botones de captura/reinicio y cámara por snapshot.
+
+> Para probar se usó un broker temporal en `192.168.1.33:1884` (anónimo). En producción
+> apunta al Mosquitto de Home Assistant.
 
 ## Consola serie (115200)
 
@@ -206,7 +246,8 @@ tools/gen_ui.py     generador del HTML embebido
 - **Sin TLS**: Basic auth viaja en claro; pensado para LAN de confianza (v3).
 - **ArduinoOTA experimental** (desactivado por defecto); OTA web es la vía soportada.
 - Sin MQTT/Home Assistant ni detección de movimiento (F6/F7).
-- Las vistas Movimiento e Integraciones son marcadores hasta F6/F7.
+- La vista Movimiento es un marcador hasta F7.
+- MQTT sin TLS (pensado para LAN); TLS queda para más adelante.
 - La UI es una base funcional; el rediseño completo llega en F5.
 
 ## Rollback a v1

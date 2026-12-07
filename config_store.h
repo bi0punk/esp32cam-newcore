@@ -30,6 +30,18 @@ struct Data {
 
   // OTA por ArduinoOTA (experimental, desactivado por defecto)
   bool    otaArduino;
+
+  // MQTT / Home Assistant
+  bool     mqttEnabled;
+  char     mqttHost[64];
+  uint16_t mqttPort;
+  char     mqttUser[32];
+  char     mqttPass[64];
+  char     mqttBase[32];
+  bool     mqttDisc;
+  char     mqttDiscPrefix[32];
+  char     mqttDevName[32];
+  uint16_t mqttSnapInterval;   // segundos (0 = solo bajo demanda)
 };
 
 void      begin();
