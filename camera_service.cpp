@@ -6,13 +6,43 @@
 #include <cstring>
 #include "log.h"
 
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+
 namespace camera {
 
-static bool     gReady = false;
+static volatile bool gReady = false;
 static char     gError[64] = "no inicializada";
-static int      gFailures = 0;
-static uint32_t gFrames = 0;
+static volatile int      gFailures = 0;
+static volatile uint32_t gFrames = 0;
 static uint32_t gLastCheck = 0;
+
+// Concurrencia: las capturas en curso se cuentan y la reinicialización
+// espera a que no haya ninguna antes de tocar el driver.
+static SemaphoreHandle_t gInitMux = nullptr;
+static portMUX_TYPE      gCntMux = portMUX_INITIALIZER_UNLOCKED;
+static volatile int      gActive = 0;
+
+static inline void incActive() {
+  portENTER_CRITICAL(&gCntMux);
+  gActive++;
+  portEXIT_CRITICAL(&gCntMux);
+}
+static inline void decActive() {
+  portENTER_CRITICAL(&gCntMux);
+  if (gActive > 0) gActive--;
+  portEXIT_CRITICAL(&gCntMux);
+}
+static inline int activeCaptures() {
+  portENTER_CRITICAL(&gCntMux);
+  int n = gActive;
+  portEXIT_CRITICAL(&gCntMux);
+  return n;
+}
+
+static void ensureMux() {
+  if (!gInitMux) gInitMux = xSemaphoreCreateMutex();
+}
 
 static camera_config_t buildConfig() {
   cfg::Data& c = cfg::get();
@@ -68,15 +98,30 @@ static void applySensorSettings() {
   s->set_vflip(s, c.vflip ? 1 : 0);
 }
 
-bool begin() {
+// captura de prueba sin tocar gReady (se usa durante la inicialización)
+static bool probe() {
+  incActive();
+  camera_fb_t* fb = esp_camera_fb_get();
+  bool ok = fb != nullptr;
+  if (fb) {
+    esp_camera_fb_return(fb);
+    gFrames++;
+  } else {
+    gFailures++;
+  }
+  decActive();
+  return ok;
+}
+
+static bool beginInternal() {
   gReady = false;
 
   camera_config_t config = buildConfig();
   esp_err_t err = esp_camera_init(&config);
   if (err == ESP_OK) {
-    if (!testCapture()) {
+    if (!probe()) {
       snprintf(gError, sizeof(gError), "captura falló en PSRAM (0x%x)", err);
-      LOGF("[cam] %s, reintentando en DRAM\n", gError);
+      LOGF("[cam] %s, reintentando en DRAM", gError);
       esp_camera_deinit();
       err = ESP_FAIL;
     }
@@ -89,12 +134,12 @@ bool begin() {
     err = esp_camera_init(&config);
     if (err != ESP_OK) {
       snprintf(gError, sizeof(gError), "init 0x%x", err);
-      LOGF("[cam] init falló: %s\n", gError);
+      LOGF("[cam] init falló: %s", gError);
       return false;
     }
-    if (!testCapture()) {
+    if (!probe()) {
       snprintf(gError, sizeof(gError), "sin captura tras reinit");
-      LOGF("[cam] %s\n", gError);
+      LOGF("[cam] %s", gError);
       return false;
     }
   }
@@ -103,8 +148,8 @@ bool begin() {
 
   sensor_t* s = esp_camera_sensor_get();
   if (s) {
-    LOGF("[cam] OK PID=0x%02x PSRAM=%u KB fb=%d\n",
-                  s->id.PID, ESP.getPsramSize() / 1024, config.fb_count);
+    LOGF("[cam] OK PID=0x%02x PSRAM=%u KB fb=%d",
+         s->id.PID, ESP.getPsramSize() / 1024, config.fb_count);
   }
 
   gReady = true;
@@ -114,6 +159,37 @@ bool begin() {
   return true;
 }
 
+bool begin() {
+  ensureMux();
+  if (xSemaphoreTake(gInitMux, pdMS_TO_TICKS(5000)) != pdTRUE) return false;
+  bool ok = beginInternal();
+  xSemaphoreGive(gInitMux);
+  return ok;
+}
+
+static bool reinit() {
+  ensureMux();
+  if (xSemaphoreTake(gInitMux, pdMS_TO_TICKS(1000)) != pdTRUE) return false;
+
+  gReady = false;
+  uint32_t t0 = millis();
+  while (activeCaptures() > 0 && millis() - t0 < 2000) {
+    delay(10);
+  }
+  if (activeCaptures() > 0) {
+    LOGF("[cam] reinit abortado: %d capturas activas", activeCaptures());
+    gReady = true;
+    xSemaphoreGive(gInitMux);
+    return false;
+  }
+
+  esp_camera_deinit();
+  delay(100);
+  bool ok = beginInternal();
+  xSemaphoreGive(gInitMux);
+  return ok;
+}
+
 bool ready() { return gReady; }
 sensor_t* sensor() { return gReady ? esp_camera_sensor_get() : nullptr; }
 int failures() { return gFailures; }
@@ -121,62 +197,66 @@ uint32_t totalFrames() { return gFrames; }
 const char* lastError() { return gError; }
 
 camera_fb_t* acquire() {
-  if (!gReady) return nullptr;
+  incActive();
+  if (!gReady) {
+    decActive();
+    return nullptr;
+  }
   camera_fb_t* fb = esp_camera_fb_get();
   if (!fb) {
     gFailures++;
-  } else {
-    gFailures = 0;
-    gFrames++;
+    decActive();
+    return nullptr;
   }
+  gFailures = 0;
+  gFrames++;
   return fb;
 }
 
 void release(camera_fb_t* fb) {
   if (fb) esp_camera_fb_return(fb);
+  decActive();
 }
 
 bool testCapture() {
-  camera_fb_t* fb = esp_camera_fb_get();
-  if (!fb) {
-    gFailures++;
-    return false;
-  }
-  esp_camera_fb_return(fb);
-  gFrames++;
-  return true;
+  if (!gReady) return false;
+  return probe();
 }
 
 void applyConfig() {
-  if (!gReady) return;
-  sensor_t* s = esp_camera_sensor_get();
-  if (!s) return;
-  applySensorSettings();
-  (void)s;
+  if (!gReady || !gInitMux) return;
+  if (xSemaphoreTake(gInitMux, pdMS_TO_TICKS(300)) != pdTRUE) return;
+  if (gReady) applySensorSettings();
+  xSemaphoreGive(gInitMux);
 }
 
 bool applyLiveVar(const char* var, int value) {
   sensor_t* s = sensor();
   if (!s || !var) return false;
+  if (!gInitMux) return false;
+  if (xSemaphoreTake(gInitMux, pdMS_TO_TICKS(300)) != pdTRUE) return false;
 
-  if (!strcmp(var, "special_effect")) return s->set_special_effect(s, value) == 0;
-  if (!strcmp(var, "wb_mode"))        return s->set_wb_mode(s, value) == 0;
-  if (!strcmp(var, "awb"))            return s->set_whitebal(s, value) == 0;
-  if (!strcmp(var, "awb_gain"))       return s->set_awb_gain(s, value) == 0;
-  if (!strcmp(var, "aec"))            return s->set_exposure_ctrl(s, value) == 0;
-  if (!strcmp(var, "aec2"))           return s->set_aec2(s, value) == 0;
-  if (!strcmp(var, "ae_level"))       return s->set_ae_level(s, value) == 0;
-  if (!strcmp(var, "aec_value"))      return s->set_aec_value(s, value) == 0;
-  if (!strcmp(var, "agc"))            return s->set_gain_ctrl(s, value) == 0;
-  if (!strcmp(var, "agc_gain"))       return s->set_agc_gain(s, value) == 0;
-  if (!strcmp(var, "gainceiling"))    return s->set_gainceiling(s, (gainceiling_t)value) == 0;
-  if (!strcmp(var, "bpc"))            return s->set_bpc(s, value) == 0;
-  if (!strcmp(var, "wpc"))            return s->set_wpc(s, value) == 0;
-  if (!strcmp(var, "raw_gma"))        return s->set_raw_gma(s, value) == 0;
-  if (!strcmp(var, "lenc"))           return s->set_lenc(s, value) == 0;
-  if (!strcmp(var, "dcw"))            return s->set_dcw(s, value) == 0;
-  if (!strcmp(var, "colorbar"))       return s->set_colorbar(s, value) == 0;
-  return false;
+  bool ok = false;
+  if (!strcmp(var, "special_effect")) ok = s->set_special_effect(s, value) == 0;
+  else if (!strcmp(var, "wb_mode"))   ok = s->set_wb_mode(s, value) == 0;
+  else if (!strcmp(var, "awb"))       ok = s->set_whitebal(s, value) == 0;
+  else if (!strcmp(var, "awb_gain"))  ok = s->set_awb_gain(s, value) == 0;
+  else if (!strcmp(var, "aec"))       ok = s->set_exposure_ctrl(s, value) == 0;
+  else if (!strcmp(var, "aec2"))      ok = s->set_aec2(s, value) == 0;
+  else if (!strcmp(var, "ae_level"))  ok = s->set_ae_level(s, value) == 0;
+  else if (!strcmp(var, "aec_value")) ok = s->set_aec_value(s, value) == 0;
+  else if (!strcmp(var, "agc"))       ok = s->set_gain_ctrl(s, value) == 0;
+  else if (!strcmp(var, "agc_gain"))  ok = s->set_agc_gain(s, value) == 0;
+  else if (!strcmp(var, "gainceiling")) ok = s->set_gainceiling(s, (gainceiling_t)value) == 0;
+  else if (!strcmp(var, "bpc"))       ok = s->set_bpc(s, value) == 0;
+  else if (!strcmp(var, "wpc"))       ok = s->set_wpc(s, value) == 0;
+  else if (!strcmp(var, "raw_gma"))   ok = s->set_raw_gma(s, value) == 0;
+  else if (!strcmp(var, "lenc"))      ok = s->set_lenc(s, value) == 0;
+  else if (!strcmp(var, "dcw"))       ok = s->set_dcw(s, value) == 0;
+  else if (!strcmp(var, "colorbar"))  ok = s->set_colorbar(s, value) == 0;
+
+  xSemaphoreGive(gInitMux);
+  return ok;
 }
 
 void loop() {
@@ -198,10 +278,8 @@ void loop() {
       gFailures++;
       if (gFailures >= 3) {
         LOGL("[cam] sin frames del productor, reinicializando");
-        gReady = false;
-        esp_camera_deinit();
-        delay(100);
-        begin();
+        gFailures = 0;
+        reinit();
       }
     }
     return;
@@ -212,13 +290,11 @@ void loop() {
 
   if (testCapture()) return;
 
-  LOGF("[cam] health-check falló (%d)\n", gFailures);
+  LOGF("[cam] health-check falló (%d)", gFailures);
   if (gFailures >= 3) {
     LOGL("[cam] reinicializando cámara");
-    gReady = false;
-    esp_camera_deinit();
-    delay(100);
-    begin();
+    gFailures = 0;
+    reinit();
   }
 }
 

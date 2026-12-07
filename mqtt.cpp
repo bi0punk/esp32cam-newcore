@@ -82,12 +82,17 @@ static void publishDiscovery() {
   cfg::Data& c = cfg::get();
   if (!c.mqttDisc) return;
 
+  // Limpieza de topics retenidos de versiones de desarrollo.
+  char legacy[128];
+  snprintf(legacy, sizeof(legacy), "%s/number/%s/fps/config", c.mqttDiscPrefix, c.mqttBase);
+  gClient.publish(legacy, "", true);
+
   // --- sensores ---
   struct SensorDef { const char* obj; const char* name; const char* tpl; const char* unit;
                      const char* devClass; const char* icon; };
   SensorDef sensors[] = {
     {"rssi",    "RSSI",    "rssi",    "dBm", "signal_strength", nullptr},
-    {"fps",     "FPS",     "fps",     "fps", nullptr,           "mdi:speedometer"},
+    {"fps",     "FPS real","fps",     "fps", nullptr,           "mdi:speedometer"},
     {"heap",    "Heap",    "heap",    "B",   nullptr,           "mdi:memory"},
     {"uptime",  "Uptime",  "uptime",  "s",   "duration",        nullptr},
     {"clients", "Clientes","clients", nullptr, nullptr,         "mdi:account-group"},
@@ -211,8 +216,8 @@ static void publishDiscovery() {
   }
   {
     JsonDocument d;
-    d["name"] = "FPS";
-    char uid[64]; snprintf(uid, sizeof(uid), "%s_fps", c.mqttBase);
+    d["name"] = "FPS objetivo";
+    char uid[64]; snprintf(uid, sizeof(uid), "%s_fps_target", c.mqttBase);
     d["unique_id"] = uid;
     d["state_topic"] = gTopicState;
     d["value_template"] = "{{value_json.fps_target}}";
@@ -221,7 +226,7 @@ static void publishDiscovery() {
     d["min"] = 1; d["max"] = 25; d["step"] = 1;
     d["icon"] = "mdi:speedometer";
     addDevice(d);
-    publishEntity("number", "fps", d);
+    publishEntity("number", "fps_target", d);
   }
 
   // --- botones ---
@@ -422,7 +427,9 @@ void begin() {
   snprintf(gClientId, sizeof(gClientId), "esp32cam-%06X", (unsigned)(mac & 0xFFFFFF));
 
   buildTopics();
-  gClient.setBufferSize(MQTT_BUF);
+  if (!gClient.setBufferSize(MQTT_BUF)) {
+    LOGF("[mqtt] no se pudo reservar el buffer de %u bytes", (unsigned)MQTT_BUF);
+  }
   gClient.setCallback(onMessage);
   LOGF("[mqtt] cliente %s, buffer %u", gClientId, (unsigned)MQTT_BUF);
   gWasEnabled = cfg::get().mqttEnabled;

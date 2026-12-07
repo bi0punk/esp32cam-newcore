@@ -425,6 +425,12 @@ static esp_err_t indexHandler(httpd_req_t* req) {
   // Público: la propia página muestra el formulario de login si hace falta.
   httpd_resp_set_type(req, "text/html; charset=utf-8");
   httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+  httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff");
+  httpd_resp_set_hdr(req, "X-Frame-Options", "DENY");
+  httpd_resp_set_hdr(req, "Referrer-Policy", "no-referrer");
+  httpd_resp_set_hdr(req, "Content-Security-Policy",
+    "default-src 'self'; img-src 'self' http: data:; style-src 'unsafe-inline'; "
+    "script-src 'unsafe-inline'; connect-src 'self'");
   return httpd_resp_send(req, UI_INDEX_HTML, HTTPD_RESP_USE_STRLEN);
 }
 
@@ -481,9 +487,28 @@ static esp_err_t apiConfigPost(httpd_req_t* req) {
   bool mqttTouched = false;
   cfg::Data& c = cfg::get();
 
+  // ROI de movimiento: se valida como conjunto antes de aplicar nada.
+  int rx = c.motionRoiX, ry = c.motionRoiY, rw = c.motionRoiW, rh = c.motionRoiH;
+  bool roiTouched = false;
+  for (JsonPair kv : d.as<JsonObject>()) {
+    const char* k = kv.key().c_str();
+    if (strncmp(k, "motionRoi", 9) != 0) continue;
+    if (!kv.value().is<int>()) return badRequest(req, "ROI invalido");
+    int v = kv.value().as<int>();
+    if (!strcmp(k, "motionRoiX")) rx = v;
+    else if (!strcmp(k, "motionRoiY")) ry = v;
+    else if (!strcmp(k, "motionRoiW")) rw = v;
+    else if (!strcmp(k, "motionRoiH")) rh = v;
+    roiTouched = true;
+  }
+  if (roiTouched && !cfg::setRoi(rx, ry, rw, rh)) {
+    return badRequest(req, "ROI fuera de rango");
+  }
+
   for (JsonPair kv : d.as<JsonObject>()) {
     const char* key = kv.key().c_str();
     JsonVariant v = kv.value();
+    if (strncmp(key, "motionRoi", 9) == 0) continue;
 
     if (!strcmp(key, "ssid")) {
       if (!v.is<const char*>()) return badRequest(req, "ssid invalido");

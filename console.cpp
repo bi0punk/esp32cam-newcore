@@ -66,7 +66,9 @@ static void process(char* line) {
   } else if (!strcmp(cmd, "wifi")) {
     if (argc < 3) { LOGL("uso: wifi <ssid> <pass>"); return; }
     strncpy(cfg::get().ssid, argv[1], sizeof(cfg::get().ssid) - 1);
+    cfg::get().ssid[sizeof(cfg::get().ssid) - 1] = '\0';
     strncpy(cfg::get().pass, argv[2], sizeof(cfg::get().pass) - 1);
+    cfg::get().pass[sizeof(cfg::get().pass) - 1] = '\0';
     cfg::save();
     LOGF("WiFi guardado: %s. Reiniciando...\n", cfg::get().ssid);
     delay(300);
@@ -74,12 +76,15 @@ static void process(char* line) {
   } else if (!strcmp(cmd, "host")) {
     if (argc < 2) { LOGL("uso: host <nombre>"); return; }
     strncpy(cfg::get().hostname, argv[1], sizeof(cfg::get().hostname) - 1);
+    cfg::get().hostname[sizeof(cfg::get().hostname) - 1] = '\0';
     cfg::save();
     LOGF("hostname=%s (aplica tras reiniciar)\n", cfg::get().hostname);
   } else if (!strcmp(cmd, "auth")) {
     if (argc < 3) { LOGL("uso: auth <usuario> <clave>"); return; }
     strncpy(cfg::get().authUser, argv[1], sizeof(cfg::get().authUser) - 1);
+    cfg::get().authUser[sizeof(cfg::get().authUser) - 1] = '\0';
     strncpy(cfg::get().authPass, argv[2], sizeof(cfg::get().authPass) - 1);
+    cfg::get().authPass[sizeof(cfg::get().authPass) - 1] = '\0';
     cfg::save();
     LOGL("credenciales HTTP actualizadas");
   } else if (!strcmp(cmd, "reboot")) {
