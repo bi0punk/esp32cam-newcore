@@ -39,6 +39,7 @@ void      markDirty();       // guarda de forma diferida (evita desgaste de NVS)
 void      loop();            // persiste si hay cambios y pasó el debounce
 void      factoryReset();
 const char* versionTag();   // etiqueta de la versión de configuración
+uint16_t    boots();        // contador de arranques
 
 // Aplica un valor con validación. Devuelve false si la variable no existe
 // o el valor está fuera de rango.

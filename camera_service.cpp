@@ -4,6 +4,7 @@
 #include "led.h"
 #include "frame_hub.h"
 #include <cstring>
+#include "log.h"
 
 namespace camera {
 
@@ -75,7 +76,7 @@ bool begin() {
   if (err == ESP_OK) {
     if (!testCapture()) {
       snprintf(gError, sizeof(gError), "captura falló en PSRAM (0x%x)", err);
-      Serial.printf("[cam] %s, reintentando en DRAM\n", gError);
+      LOGF("[cam] %s, reintentando en DRAM\n", gError);
       esp_camera_deinit();
       err = ESP_FAIL;
     }
@@ -88,12 +89,12 @@ bool begin() {
     err = esp_camera_init(&config);
     if (err != ESP_OK) {
       snprintf(gError, sizeof(gError), "init 0x%x", err);
-      Serial.printf("[cam] init falló: %s\n", gError);
+      LOGF("[cam] init falló: %s\n", gError);
       return false;
     }
     if (!testCapture()) {
       snprintf(gError, sizeof(gError), "sin captura tras reinit");
-      Serial.printf("[cam] %s\n", gError);
+      LOGF("[cam] %s\n", gError);
       return false;
     }
   }
@@ -102,7 +103,7 @@ bool begin() {
 
   sensor_t* s = esp_camera_sensor_get();
   if (s) {
-    Serial.printf("[cam] OK PID=0x%02x PSRAM=%u KB fb=%d\n",
+    LOGF("[cam] OK PID=0x%02x PSRAM=%u KB fb=%d\n",
                   s->id.PID, ESP.getPsramSize() / 1024, config.fb_count);
   }
 
@@ -196,7 +197,7 @@ void loop() {
       gLastCheck = millis();
       gFailures++;
       if (gFailures >= 3) {
-        Serial.println("[cam] sin frames del productor, reinicializando");
+        LOGL("[cam] sin frames del productor, reinicializando");
         gReady = false;
         esp_camera_deinit();
         delay(100);
@@ -211,9 +212,9 @@ void loop() {
 
   if (testCapture()) return;
 
-  Serial.printf("[cam] health-check falló (%d)\n", gFailures);
+  LOGF("[cam] health-check falló (%d)\n", gFailures);
   if (gFailures >= 3) {
-    Serial.println("[cam] reinicializando cámara");
+    LOGL("[cam] reinicializando cámara");
     gReady = false;
     esp_camera_deinit();
     delay(100);

@@ -11,6 +11,7 @@ static Data   g;
 static Preferences prefs;
 static bool   gDirty = false;
 static uint32_t gDirtySince = 0;
+static uint16_t gBoots = 0;
 
 static char* copyStr(char* dst, size_t dstLen, const String& src) {
   strncpy(dst, src.c_str(), dstLen - 1);
@@ -58,6 +59,11 @@ static void clampValues() {
 
 void begin() {
   prefs.begin("cam", false);
+
+  gBoots = prefs.getUShort("boots", 0) + 1;
+  if (gBoots == 0) gBoots = 1;
+  prefs.putUShort("boots", gBoots);
+
   uint16_t v = prefs.getUShort("cfgv", 0);
 
   if (v != CONFIG_VERSION) {
@@ -133,6 +139,7 @@ void factoryReset() {
 }
 
 const char* versionTag() { return "v1"; }
+uint16_t boots() { return gBoots; }
 
 bool applyVar(const char* var, int value) {
   if (!var) return false;

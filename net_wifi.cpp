@@ -6,6 +6,7 @@
 #include <WebServer.h>
 #include <DNSServer.h>
 #include <esp_wifi.h>
+#include "log.h"
 
 namespace net {
 
@@ -59,14 +60,14 @@ static String apName() {
 static void startPortal() {
   if (gPortalRunning) return;
 
-  Serial.println("[net] activando portal cautivo");
+  LOGL("[net] activando portal cautivo");
   WiFi.disconnect(true);
   WiFi.mode(WIFI_AP);
   delay(50);
 
   String ap = apName();
   bool ok = WiFi.softAP(ap.c_str(), cfg::get().apPass);
-  Serial.printf("[net] AP '%s' ok=%d IP=%s pass=%s\n",
+  LOGF("[net] AP '%s' ok=%d IP=%s pass=%s\n",
                 ap.c_str(), ok, WiFi.softAPIP().toString().c_str(),
                 cfg::get().apPass);
 
@@ -124,13 +125,13 @@ static void onConnected() {
   gState = State::Connected;
   gRetries = 0;
   WiFi.setSleep(false);   // el driver puede reactivarlo al reconectar
-  Serial.printf("[net] conectado IP=%s RSSI=%d dBm\n",
+  LOGF("[net] conectado IP=%s RSSI=%d dBm\n",
                 WiFi.localIP().toString().c_str(), WiFi.RSSI());
 
   MDNS.end();
   if (MDNS.begin(cfg::get().hostname)) {
     MDNS.addService("http", "tcp", HTTP_PORT);
-    Serial.printf("[net] mDNS http://%s.local\n", cfg::get().hostname);
+    LOGF("[net] mDNS http://%s.local\n", cfg::get().hostname);
   }
 }
 
@@ -142,7 +143,7 @@ void begin() {
   WiFi.setAutoReconnect(true);
   WiFi.setSleep(false);
 
-  Serial.printf("[net] conectando a '%s'\n", c.ssid);
+  LOGF("[net] conectando a '%s'\n", c.ssid);
   WiFi.begin(c.ssid, c.pass);
   gState  = State::Connecting;
   gSince  = millis();
@@ -161,7 +162,7 @@ void loop() {
         if (gRetries >= 3) {
           startPortal();
         } else {
-          Serial.printf("[net] reintento %d\n", gRetries);
+          LOGF("[net] reintento %d\n", gRetries);
           WiFi.disconnect();
           WiFi.begin(cfg::get().ssid, cfg::get().pass);
           gSince = now;
@@ -171,7 +172,7 @@ void loop() {
 
     case State::Connected:
       if (WiFi.status() != WL_CONNECTED) {
-        Serial.println("[net] conexión perdida, reconectando");
+        LOGL("[net] conexión perdida, reconectando");
         gState = State::Connecting;
         gSince = now;
         gRetries = 0;
