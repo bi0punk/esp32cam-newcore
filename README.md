@@ -32,8 +32,9 @@ stream MJPEG multi-cliente, OTA, API autenticada, UI web y métricas Prometheus.
 ```bash
 git clone https://github.com/bi0punk/esp32cam-newcore.git
 cd esp32cam-newcore
-./build.sh flash          # compila y flashea por USB (115200)
-./verify.sh <ip>          # pruebas funcionales
+./tools/install_toolchain.sh   # core, librerías y cámara fijados
+./build.sh flash               # compila y flashea por USB (115200)
+./verify.sh <ip>               # pruebas funcionales
 ```
 
 Tras el primer flasheo, las actualizaciones se hacen por OTA:
@@ -236,12 +237,27 @@ reset si                reset de fábrica
 
 ## Compilar y flashear
 
+El toolchain está fijado en `tools/toolchain.json` (Arduino CLI, core, librerías,
+cámara, placa y particiones). `build.sh` compila en una carpeta temporal llamada
+`esp32cam-newcore`, regenera la UI y publica `build/manifest.json` con commit,
+versión, tamaños y SHA-256.
+
 ```bash
-cd ~/esp32cam-newcore
-./build.sh              # compila y regenera la UI
-./build.sh flash        # compila y flashea a 115200
-./verify.sh <ip>        # pruebas funcionales (auth, captura, stream)
+./tools/install_toolchain.sh   # instala exactamente lo fijado en el manifiesto
+./build.sh                     # compila y genera build/manifest.json
+python3 tools/check_manifest.py build/manifest.json
+./build.sh flash               # compila y flashea a 115200
+./verify.sh <ip>               # pruebas funcionales (auth, captura, stream)
 ```
+
+Para entregar fuentes:
+
+```bash
+./tools/package.sh             # release/esp32cam-newcore-src.zip con carpeta canónica
+```
+
+CI compila desde ese ZIP, verifica los hashes y publica firmware + manifiesto +
+ZIP fuente como artefactos.
 
 Flasheo manual:
 
@@ -257,14 +273,18 @@ esptool --port /dev/ttyUSB0 --baud 115200 \
 ```
 esp32cam-newcore.ino     arranque y orquestación
 app_config.h        versión, pines, límites, valores por defecto
-config_store.*      configuración en NVS + validación + guardado diferido
+config_data.h       estructura de configuración sin dependencias
+config_validate.*   validación pura (API, consola, MQTT y tests host)
+config_record.*     registro versionado con CRC para NVS
+config_store.*      persistencia doble cfgA/cfgB + migración v1
 net_wifi.*          WiFi no bloqueante, mDNS y portal cautivo
 camera_service.*    init/probe/fallback, ajustes de sensor, health-check
 http_server.*       API/UI (:80), stream (:81), auth, validación
 led.*               LED flash con refcount y seguridad
 console.*           consola serie de recuperación
 web/index.html      UI (se embebe en ui_index.h con tools/gen_ui.py)
-tools/gen_ui.py     generador del HTML embebido
+tools/              toolchain fijado, build reproducible y manifiesto
+tests/              tests host de validación/registro y DOM (Playwright)
 ```
 
 ## Limitaciones conocidas (siguiente fase)

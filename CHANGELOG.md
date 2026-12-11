@@ -17,6 +17,10 @@ Todas las versiones relevantes de **esp32cam-newcore**.
   Un esquema desconocido usa defaults en RAM sin sobrescribir la NVS.
 - Pruebas DOM con Playwright/Chromium en CI: 200, 400, 401, fallo de NVS,
   timeout, doble envío, aplicación degradada y hostname sin reinicio tras error.
+- Build reproducible con `tools/toolchain.json`: compilación en carpeta canónica
+  `esp32cam-newcore`, `build/manifest.json` con commit, versión, tamaños y
+  SHA-256, y CI que compila desde el ZIP fuente y publica los artefactos.
+- `build.sh` deriva esptool/core de Arduino CLI (sin rutas personales fijas).
 
 ### Corregido
 
