@@ -425,7 +425,7 @@ const RES = {
   10:"VGA 640×480",11:"SVGA 800×600",12:"XGA 1024×768",13:"HD 1280×720"
 };
 const TITLES = {live:"En vivo",camera:"Cámara",network:"Red",system:"Sistema",motion:"Movimiento",integrations:"Integraciones"};
-const S = { status:null, fpsHist:[], paused:false, logsTimer:null, view:"live", authed:false };
+const S = { status:null, fpsHist:[], paused:false, logsTimer:null, view:"live", authed:false, refreshing:false };
 
 /* ---------- utilidades ---------- */
 function toast(msg, err){
@@ -435,15 +435,42 @@ function toast(msg, err){
   $('#toasts').appendChild(el);
   setTimeout(() => el.remove(), 3200);
 }
-async function api(path, opts){
-  const r = await fetch(path, {cache:'no-store', ...opts});
-  if (r.status === 401) { showLogin(); throw new Error('unauthorized'); }
-  if (!r.ok) {
-    let msg = 'HTTP ' + r.status;
-    try { const j = await r.json(); if (j.error) msg = j.error; } catch(e) {}
-    throw new Error(msg);
+async function api(path, opts = {}, timeoutMs = 6000){
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(path, {cache:'no-store', ...opts, signal: ctrl.signal});
+    if (r.status === 401) { showLogin(); throw new Error('unauthorized'); }
+    if (!r.ok) {
+      let msg = 'HTTP ' + r.status;
+      try {
+        const j = await r.json();
+        if (j.error) msg = j.field ? `${j.field}: ${j.error}` : j.error;
+      } catch(e) {}
+      throw new Error(msg);
+    }
+    return r.json();
+  } catch(e) {
+    if (e.name === 'AbortError') throw new Error('timeout');
+    throw e;
+  } finally {
+    clearTimeout(timer);
   }
-  return r.json();
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function rebootAndVerify(){
+  try { await api('/api/v1/reboot', {method:'POST'}); }
+  catch(e) { toast('No se pudo solicitar el reinicio: ' + e.message, true); return false; }
+  toast('Reiniciando…');
+  for (let i = 0; i < 40; i++) {
+    await sleep(1000);
+    try {
+      const r = await fetch('/healthz', {cache:'no-store'});
+      if (r.ok) { await refresh(); toast('Cámara en línea'); return true; }
+    } catch(e) {}
+  }
+  toast('Sin respuesta tras el reinicio; revisa IP/red', true);
+  return false;
 }
 function fmtBytes(b){ return b > 1048576 ? (b/1048576).toFixed(1)+' MB' : Math.round(b/1024)+' KB'; }
 
@@ -512,7 +539,8 @@ function setOnline(on){
 function stopStream(){ $('#stream').removeAttribute('src'); }
 
 async function refresh(){
-  if (document.hidden) return;
+  if (document.hidden || S.refreshing) return;
+  S.refreshing = true;
   try {
     const s = await api('/api/v1/status');
     if (!S.authed) hideLogin();
@@ -557,6 +585,8 @@ async function refresh(){
     if (S.authed && !S.paused && !$('#stream').getAttribute('src')) startStream();
   } catch(e) {
     setOnline(false);
+  } finally {
+    S.refreshing = false;
   }
 }
 
@@ -588,39 +618,67 @@ Object.keys(RES).forEach(k => { const o = document.createElement('option'); o.va
 
 function syncControls(c){
   const ae = document.activeElement;
-  if (ae !== RES_SEL) RES_SEL.value = c.framesize;
-  const pairs = [[ '#quality','#qVal',c.quality ],['#fps','#fpsVal',c.fps],
-                 ['#brightness','#brVal',c.brightness],['#contrast','#coVal',c.contrast],
-                 ['#saturation','#saVal',c.saturation],['#ledIntensity','#liVal',c.ledIntensity]];
-  pairs.forEach(([a,b,v]) => {
-    if (ae !== $(a)) { $(a).value = v; }
-    $(b).textContent = v;
+  if (!unsaved.has('framesize') && ae !== RES_SEL) RES_SEL.value = c.framesize;
+  const pairs = [[ '#quality','#qVal',c.quality,'quality' ],['#fps','#fpsVal',c.fps,'fps'],
+                 ['#brightness','#brVal',c.brightness,'brightness'],
+                 ['#contrast','#coVal',c.contrast,'contrast'],
+                 ['#saturation','#saVal',c.saturation,'saturation'],
+                 ['#ledIntensity','#liVal',c.ledIntensity,'led_intensity']];
+  pairs.forEach(([a,b,v,k]) => {
+    if (!unsaved.has(k) && ae !== $(a)) { $(a).value = v; }
+    if (!unsaved.has(k)) $(b).textContent = v;
   });
-  if (ae !== $('#hmirror')) $('#hmirror').checked = !!c.hmirror;
-  if (ae !== $('#vflip')) $('#vflip').checked = !!c.vflip;
-  if (ae !== $('#ledEnabled')) $('#ledEnabled').checked = !!c.led_enabled;
-  if (ae !== $('#hostInput')) $('#hostInput').value = c.hostname;
+  if (!unsaved.has('hmirror') && ae !== $('#hmirror')) $('#hmirror').checked = !!c.hmirror;
+  if (!unsaved.has('vflip') && ae !== $('#vflip')) $('#vflip').checked = !!c.vflip;
+  if (!unsaved.has('led_enabled') && ae !== $('#ledEnabled')) $('#ledEnabled').checked = !!c.led_enabled;
+  if (!unsaved.has('hostname') && ae !== $('#hostInput')) $('#hostInput').value = c.hostname;
 }
-async function setVar(patch){
-  try { await api('/api/v1/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(patch)}); }
-  catch(e) { toast('No se pudo aplicar: ' + e.message, true); }
+const saving = new Set();
+const unsaved = new Set();
+async function setVar(patch, opts = {}){
+  const key = opts.key || Object.keys(patch).sort().join(',');
+  const fields = opts.fields || Object.keys(patch);
+  if (saving.has(key)) { toast('Operación en curso, espera…', true); return null; }
+  saving.add(key);
+  const el = opts.el;
+  if (el) el.disabled = true;
+  try {
+    const r = await api('/api/v1/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(patch)});
+    if (r.persisted === false) throw new Error('no se pudo persistir');
+    if (r.apply_status === 'degraded') toast('Guardado, pero la aplicación quedó degradada', true);
+    unsaved.delete(key);
+    fields.forEach(f => unsaved.delete(f));
+    return r;
+  } catch(e) {
+    unsaved.add(key);
+    fields.forEach(f => unsaved.add(f));
+    toast('No se pudo aplicar: ' + e.message, true);
+    return null;
+  } finally {
+    saving.delete(key);
+    if (el) el.disabled = false;
+  }
 }
-RES_SEL.onchange = e => setVar({framesize:+e.target.value});
+RES_SEL.onchange = e => setVar({framesize:+e.target.value}, {el:e.target, key:'framesize'});
 $('#quality').oninput = e => $('#qVal').textContent = e.target.value;
-$('#quality').onchange = e => setVar({quality:+e.target.value});
+$('#quality').onchange = e => setVar({quality:+e.target.value}, {el:e.target, key:'quality'});
 $('#fps').oninput = e => $('#fpsVal').textContent = e.target.value;
-$('#fps').onchange = e => setVar({fps:+e.target.value});
+$('#fps').onchange = e => setVar({fps:+e.target.value}, {el:e.target, key:'fps'});
 ['brightness','contrast','saturation'].forEach(id => {
   const el = $('#'+id);
   el.oninput = e => $('#'+id.slice(0,2)+'Val').textContent = e.target.value;
-  el.onchange = e => setVar({[id]:+e.target.value});
+  el.onchange = e => setVar({[id]:+e.target.value}, {el, key:id});
 });
-$('#hmirror').onchange = e => setVar({hmirror: e.target.checked ? 1 : 0});
-$('#vflip').onchange = e => setVar({vflip: e.target.checked ? 1 : 0});
-$('#ledEnabled').onchange = e => setVar({led_enabled: e.target.checked ? 1 : 0});
+$('#hmirror').onchange = e => setVar({hmirror: e.target.checked ? 1 : 0}, {el:e.target, key:'hmirror'});
+$('#vflip').onchange = e => setVar({vflip: e.target.checked ? 1 : 0}, {el:e.target, key:'vflip'});
+$('#ledEnabled').onchange = e => setVar({led_enabled: e.target.checked ? 1 : 0}, {el:e.target, key:'led'});
 $('#ledIntensity').oninput = e => $('#liVal').textContent = e.target.value;
-$('#ledIntensity').onchange = e => setVar({led_intensity:+e.target.value});
-$('#imgReset').onclick = () => { setVar({brightness:0,contrast:0,saturation:0,hmirror:0,vflip:0}); toast('Imagen restablecida'); };
+$('#ledIntensity').onchange = e => setVar({led_intensity:+e.target.value}, {el:e.target, key:'ledi'});
+$('#imgReset').onclick = async () => {
+  const r = await setVar({brightness:0,contrast:0,saturation:0,hmirror:0,vflip:0},
+                         {el:$('#imgReset'), key:'image'});
+  if (r) toast('Imagen restablecida');
+};
 
 /* ---------- red ---------- */
 /* ---------- movimiento ---------- */
@@ -667,18 +725,17 @@ roiCv.addEventListener('pointerup', () => {
 });
 $('#roiFull').onclick = () => { roiState = {x:0,y:0,w:100,h:100}; roiDirty=true; drawRoi(); };
 $('#roiSave').onclick = async () => {
-  await setVar({
+  const r = await setVar({
     motionRoiX: Math.round(roiState.x), motionRoiY: Math.round(roiState.y),
     motionRoiW: Math.max(5,Math.round(roiState.w)), motionRoiH: Math.max(5,Math.round(roiState.h))
-  });
-  roiDirty = false;
-  toast('ROI guardada');
+  }, {el:$('#roiSave'), key:'motionRoi'});
+  if (r) { roiDirty = false; toast('ROI guardada'); }
 };
-$('#moEnabled').onchange = e => setVar({motionEnabled: e.target.checked ? 1 : 0});
+$('#moEnabled').onchange = e => setVar({motionEnabled: e.target.checked ? 1 : 0}, {el:e.target, key:'moen'});
 $('#moSens').oninput = e => $('#moSensVal').textContent = e.target.value;
-$('#moSens').onchange = e => setVar({motionSensitivity:+e.target.value});
+$('#moSens').onchange = e => setVar({motionSensitivity:+e.target.value}, {el:e.target, key:'mosens'});
 $('#moCool').oninput = e => $('#moCoolVal').textContent = e.target.value;
-$('#moCool').onchange = e => setVar({motionCooldown:+e.target.value});
+$('#moCool').onchange = e => setVar({motionCooldown:+e.target.value}, {el:e.target, key:'mocool'});
 $('#moTest').onclick = async () => {
   try { await api('/api/v1/motion/test', {method:'POST'}); toast('Evento de prueba enviado'); }
   catch(e) { toast('Error: ' + e.message, true); }
@@ -687,9 +744,13 @@ $('#moTest').onclick = async () => {
 
 async function fillMotion(s){
   const m = s.motion, c = s.config;
-  $('#moEnabled').checked = !!c.motionEnabled;
-  $('#moSens').value = c.motionSensitivity; $('#moSensVal').textContent = c.motionSensitivity;
-  $('#moCool').value = c.motionCooldown; $('#moCoolVal').textContent = c.motionCooldown;
+  const holdMotion = unsaved.has('motionRoi') ||
+    ['motionEnabled','motionSensitivity','motionCooldown'].some(k => unsaved.has(k));
+  if (!holdMotion) {
+    $('#moEnabled').checked = !!c.motionEnabled;
+    $('#moSens').value = c.motionSensitivity; $('#moSensVal').textContent = c.motionSensitivity;
+    $('#moCool').value = c.motionCooldown; $('#moCoolVal').textContent = c.motionCooldown;
+  }
   $('#moActive').textContent = m.enabled ? (m.active ? 'movimiento' : 'en reposo') : 'desactivado';
   $('#moEvents').textContent = m.events;
   $('#moRatio').textContent = m.ratio + '%';
@@ -697,7 +758,7 @@ async function fillMotion(s){
     const age = Math.max(0, Math.round(s.uptime*1000 - m.last_ms)/1000);
     $('#moLast').textContent = 'hace ' + age + ' s';
   } else $('#moLast').textContent = '—';
-  if (!roiDrag && !roiDirty) {
+  if (!holdMotion && !roiDrag && !roiDirty) {
     roiState = {x:c.motionRoiX, y:c.motionRoiY, w:c.motionRoiW, h:c.motionRoiH};
     drawRoi();
   }
@@ -720,15 +781,18 @@ async function fillMotion(s){
 function fillIntegrations(s){
   const c = s.config, m = s.mqtt;
   const ae = document.activeElement;
-  if (ae !== $('#mqHost')) $('#mqHost').value = c.mqttHost;
-  if (ae !== $('#mqPort')) $('#mqPort').value = c.mqttPort;
-  if (ae !== $('#mqUser')) $('#mqUser').value = c.mqttUser;
-  if (ae !== $('#mqBase')) $('#mqBase').value = c.mqttBase;
-  if (ae !== $('#mqDiscPrefix')) $('#mqDiscPrefix').value = c.mqttDiscPrefix;
-  if (ae !== $('#mqDevName')) $('#mqDevName').value = c.mqttDevName;
-  if (ae !== $('#mqSnap')) $('#mqSnap').value = c.mqttSnapInterval;
-  $('#mqEnabled').checked = !!c.mqttEnabled;
-  $('#mqDisc').checked = !!c.mqttDisc;
+  const holdMqtt = unsaved.has('mqtt') || [...unsaved].some(k => k.startsWith('mqtt'));
+  if (!holdMqtt) {
+    if (ae !== $('#mqHost')) $('#mqHost').value = c.mqttHost;
+    if (ae !== $('#mqPort')) $('#mqPort').value = c.mqttPort;
+    if (ae !== $('#mqUser')) $('#mqUser').value = c.mqttUser;
+    if (ae !== $('#mqBase')) $('#mqBase').value = c.mqttBase;
+    if (ae !== $('#mqDiscPrefix')) $('#mqDiscPrefix').value = c.mqttDiscPrefix;
+    if (ae !== $('#mqDevName')) $('#mqDevName').value = c.mqttDevName;
+    if (ae !== $('#mqSnap')) $('#mqSnap').value = c.mqttSnapInterval;
+    $('#mqEnabled').checked = !!c.mqttEnabled;
+    $('#mqDisc').checked = !!c.mqttDisc;
+  }
   $('#mqStatus').textContent = !c.mqttEnabled ? 'desactivado' : (m.connected ? 'conectado' : 'desconectado');
   $('#mqBroker').textContent = c.mqttHost + ':' + c.mqttPort;
   $('#mqError').textContent = m.error || '—';
@@ -749,7 +813,8 @@ $('#mqSave').onclick = async () => {
   };
   const pass = $('#mqPass').value;
   if (pass) patch.mqttPass = pass;
-  await setVar(patch);
+  const r = await setVar(patch, {el:$('#mqSave'), key:'mqtt'});
+  if (!r) return;
   $('#mqPass').value = '';
   toast('Configuración MQTT guardada');
   setTimeout(refresh, 1500);
@@ -767,10 +832,10 @@ function fillNetwork(s){
 $('#hostSave').onclick = async () => {
   const h = $('#hostInput').value.trim();
   if (!h) { toast('Nombre vacío', true); return; }
-  await setVar({hostname: h});
-  toast('Guardado. Reiniciando…');
-  try { await api('/api/v1/reboot', {method:'POST'}); } catch(e) {}
-  setTimeout(() => location.reload(), 10000);
+  const r = await setVar({hostname: h}, {el:$('#hostSave'), key:'hostname'});
+  if (!r) return;
+  toast('Hostname guardado. Reiniciando…');
+  await rebootAndVerify();
 };
 
 /* ---------- sistema ---------- */
@@ -803,13 +868,20 @@ $('#logsAuto').onchange = e => e.target.checked ? startLogs() : stopLogs();
 
 $('#rebootBtn').onclick = async () => {
   if (!confirm('¿Reiniciar la cámara?')) return;
-  try { await api('/api/v1/reboot', {method:'POST'}); } catch(e) {}
-  toast('Reiniciando…'); setTimeout(() => location.reload(), 10000);
+  $('#rebootBtn').disabled = true;
+  await rebootAndVerify();
+  $('#rebootBtn').disabled = false;
 };
 $('#factoryBtn').onclick = async () => {
   if (!confirm('Esto borra WiFi y credenciales. ¿Continuar?')) return;
-  try { await api('/api/v1/factory-reset', {method:'POST'}); } catch(e) {}
-  toast('Reset de fábrica. Vuelve a conectar al portal.'); setTimeout(() => location.reload(), 12000);
+  $('#factoryBtn').disabled = true;
+  try {
+    await api('/api/v1/factory-reset', {method:'POST'});
+    toast('Reset de fábrica. Vuelve a conectar al portal.');
+  } catch(e) {
+    toast('No se pudo hacer el reset: ' + e.message, true);
+    $('#factoryBtn').disabled = false;
+  }
 };
 
 /* ---------- OTA ---------- */
@@ -847,11 +919,12 @@ $('#pauseBtn').onclick = () => {
 };
 $('#ledBtn').onclick = async () => {
   if (!S.status) return;
-  const ledOn = !!(S.status.config.led_on && S.status.config.led_intensity > 0);
+  const ledOn = $('#ledBtn').classList.contains('active');
   const on = !ledOn;
   const patch = {led_enabled: on ? 1 : 0};
   if (on && !S.status.config.led_intensity) patch.led_intensity = 200;
-  await setVar(patch);
+  const r = await setVar(patch, {el:$('#ledBtn'), key:'led'});
+  if (!r) return;
   $('#ledBtn').classList.toggle('active', on);
   toast(on ? 'LED encendido' : 'LED apagado');
   setTimeout(refresh, 250);

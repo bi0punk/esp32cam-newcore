@@ -15,6 +15,8 @@ Todas las versiones relevantes de **esp32cam-newcore**.
   `apply_status`, `storage_ok`, `config_source` y `legacy_backup`.
 - Migración v1 con respaldo conservado y procedimiento de rollback documentado.
   Un esquema desconocido usa defaults en RAM sin sobrescribir la NVS.
+- Pruebas DOM con Playwright/Chromium en CI: 200, 400, 401, fallo de NVS,
+  timeout, doble envío, aplicación degradada y hostname sin reinicio tras error.
 
 ### Corregido
 
@@ -29,6 +31,11 @@ Todas las versiones relevantes de **esp32cam-newcore**.
 - `save()` ya no devuelve éxito sin comprobar la NVS. Un fallo de escritura o de
   verificación conserva la revisión anterior y la API responde `500` sin
   anunciar reinicio.
+- La UI propaga el resultado del guardado, muestra el campo culpable, conserva
+  los borradores ante rechazo/timeout y bloquea dobles envíos de la misma
+  acción. Hostname solo reinicia tras una persistencia confirmada.
+- El toggle del LED usa el estado del propio botón (ya no un status viejo), y
+  el refresco admite una sola petición en curso.
 
 ## [2.0.0] — 2026-12-07
 
