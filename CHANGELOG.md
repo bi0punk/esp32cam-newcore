@@ -18,6 +18,11 @@ Todas las versiones relevantes de **esp32cam-newcore**.
   reinicializa el driver, se prueba un frame y se invalida el snapshot. Si el
   perfil nuevo falla, se restaura el anterior y la API responde
   `apply_status=degraded` con `framesize_effective`.
+- FrameHub con slots de vida fija: los semáforos se crean al arrancar y no se
+  destruyen en `unsubscribe()`. El teardown espera al lock antes de liberar el
+  buffer, evita reutilizar un slot en cierre y descarta frames obsoletos tras un
+  cambio de resolución. Métricas `delivered`/`drops` y FPS que vuelve a cero al
+  vencer la ventana.
 
 ## [2.0.1] — 2026-12-11
 

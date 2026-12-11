@@ -371,12 +371,12 @@ bool applyConfig() {
       return false;
     }
     setError("resolución solicitada rechazada; perfil anterior restaurado");
-    hub::invalidateSnapshot();
+    hub::invalidateAll();
     xSemaphoreGive(gInitMux);
     return false;
   }
 
-  hub::invalidateSnapshot();
+  hub::invalidateAll();
   xSemaphoreGive(gInitMux);
   return true;
 }
