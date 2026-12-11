@@ -2,3 +2,6 @@ build/
 ui_index.h
 *.log
 release/
+
+# Plan de mejoras local (no se versiona)
+esp32cam_newcore_plan_mejoras_*.md
