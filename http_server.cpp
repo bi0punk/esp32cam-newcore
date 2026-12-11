@@ -497,6 +497,7 @@ static esp_err_t apiStatusHandler(httpd_req_t* req) {
   h["published"] = st.published;
   h["delivered"] = st.delivered;
   h["drops"]     = st.drops;
+  h["age_ms"]    = st.snapshotAgeMs;
   h["clients"]   = st.clients;
   h["target"]    = cfg::get().fps;
   return sendJson(req, d);
@@ -619,11 +620,8 @@ static esp_err_t apiConfigPost(httpd_req_t* req) {
 static esp_err_t captureHandler(httpd_req_t* req) {
   if (!authorized(req)) return deny(req);
 
-  // 1) Instantáneo desde el hub solo si hay stream activo y el frame es fresco.
-  bool fresh = hub::activeClients() > 0 &&
-               hub::lastPublishMs() > 0 &&
-               (millis() - hub::lastPublishMs() < 1500);
-  if (fresh && hub::takeLatest(50)) {
+  // 1) Instantáneo del hub solo si el frame retenido es fresco.
+  if (hub::activeClients() > 0 && hub::takeLatest(100, 1500)) {
     size_t len = hub::size(hub::SNAPSHOT_ID);
     const uint8_t* d = hub::data(hub::SNAPSHOT_ID);
     httpd_resp_set_type(req, "image/jpeg");
@@ -635,13 +633,17 @@ static esp_err_t captureHandler(httpd_req_t* req) {
     return res;
   }
 
-  // 2) Sin stream: captura directa.
+  // 2) Sin frame fresco: captura directa con plazo del driver.
   camera_fb_t* fb = camera::acquire();
   if (!fb) {
+    camera::Status cs = camera::status();
     JsonDocument d;
     d["ok"] = false;
-    d["error"] = "captura fallida";
-    return sendJson(req, d, 500);
+    d["error"] = "camera no disponible";
+    d["state"] = camera::stateName(cs.state);
+    d["next_retry_ms"] = cs.nextRetryInMs;
+    httpd_resp_set_hdr(req, "Retry-After", "2");
+    return sendJson(req, d, 503);
   }
 
   httpd_resp_set_type(req, "image/jpeg");
@@ -830,6 +832,7 @@ static esp_err_t metricsHandler(httpd_req_t* req) {
     "esp32cam_hub_published_total %lu\n"
     "esp32cam_hub_delivered_total %lu\n"
     "esp32cam_hub_drops_total %lu\n"
+    "esp32cam_hub_snapshot_age_ms %lu\n"
     "esp32cam_hub_clients %u\n"
     "esp32cam_stream_clients %d\n"
     "esp32cam_reset_reason %d\n",
@@ -839,7 +842,8 @@ static esp_err_t metricsHandler(httpd_req_t* req) {
     cs.ready ? 1 : 0, camera::stateName(cs.state),
     (unsigned long)cs.generation, (unsigned long)cs.nextRetryInMs,
     (unsigned long)cs.frames, cs.failures, h.fps, (unsigned long)h.published,
-    (unsigned long)h.delivered, (unsigned long)h.drops, h.clients,
+    (unsigned long)h.delivered, (unsigned long)h.drops,
+    (unsigned long)h.snapshotAgeMs, h.clients,
     led::streamClients(), (int)esp_reset_reason());
 
   httpd_resp_set_type(req, "text/plain; version=0.0.4");
@@ -897,10 +901,15 @@ static void streamTask(void* arg) {
 
   char part[96];
   esp_err_t res = ESP_OK;
+  uint32_t lastFrame = millis();
 
   while (true) {
     if (!hub::take(id, 1000)) {
       if (!net::connected()) break;
+      if (millis() - lastFrame > 10000) {
+        LOGF("[hub] cliente %d sin frames durante 10 s\n", id);
+        break;
+      }
       continue;
     }
 
@@ -916,6 +925,7 @@ static void streamTask(void* arg) {
     hub::release(id);
     if (res != ESP_OK) break;
     hub::markDelivered(id);
+    lastFrame = millis();
 
     // Detección temprana de cliente desconectado.
     int fd = httpd_req_to_sockfd(req);

@@ -366,7 +366,7 @@ void publishSnapshot() {
   size_t len = 0;
   bool fromHub = false;
 
-  if (hub::takeLatest(50)) {
+  if (hub::takeLatest(50, 1500)) {
     data = hub::data(hub::SNAPSHOT_ID);
     len  = hub::size(hub::SNAPSHOT_ID);
     fromHub = true;

@@ -16,8 +16,9 @@ void unsubscribe(int id);
 
 bool take(int id, uint32_t timeoutMs);   // espera frame y bloquea el buffer
 void release(int id);                     // libera el buffer
-bool takeLatest(uint32_t timeoutMs);      // snapshot
+bool takeLatest(uint32_t timeoutMs, uint32_t maxAgeMs = 0);  // snapshot
 void invalidateSnapshot();
+uint32_t ageMs(int id);                   // edad del frame retenido
 
 const uint8_t* data(int id);
 size_t size(int id);
@@ -32,6 +33,7 @@ struct Stats {
   uint32_t published;
   uint32_t delivered;
   uint32_t drops;
+  uint32_t snapshotAgeMs;
   uint16_t clients;
   uint16_t fps;
 };

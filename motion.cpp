@@ -189,10 +189,8 @@ static void task(void*) {
     bool fromHub = false;
     camera_fb_t* fb = nullptr;
 
-    bool hubFresh = hub::activeClients() > 0 && hub::lastPublishMs() > 0 &&
-                    (millis() - hub::lastPublishMs() < 1500);
-
-    if (hubFresh && hub::takeLatest(30)) {
+    bool fromHubFrame = hub::activeClients() > 0 && hub::takeLatest(30, 1500);
+    if (fromHubFrame) {
       jpg = hub::data(hub::SNAPSHOT_ID);
       len = hub::size(hub::SNAPSHOT_ID);
       fromHub = true;
