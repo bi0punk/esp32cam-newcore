@@ -12,6 +12,11 @@ Cambiar `authUser`/`authPass` invalida todas las sesiones y cierra sus streams.
 `POST /api/v1/logout` invalida la sesión actual; los streams asociados se
 cierran en ≤2 s. Basic no crea sesión y sigue disponible para scripts.
 
+En un equipo **nuevo**, las claves HTTP y del AP se generan al azar y se
+muestran **solo por el puerto serie** en el primer arranque. Los equipos
+migrados conservan sus credenciales. La clave del AP se puede rotar con
+`apPass` (8–63).
+
 ```bash
 # Login (guarda la cookie en cookies.txt)
 curl -c cookies.txt -H 'Content-Type: application/json' \
@@ -119,6 +124,7 @@ y decidir entre migrar manualmente o ejecutar `reset si`.
 | `pass` | string | 0–63 (requiere reinicio) |
 | `authUser` | string | 3–31 |
 | `authPass` | string | 4–63 |
+| `apPass` | string | 8–63 (portal de rescate) |
 | `motionEnabled` | 0/1 | — |
 | `motionSensitivity` | int | 1–100 |
 | `motionCooldown` | int | 1–300 s |
