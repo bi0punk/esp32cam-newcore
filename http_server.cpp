@@ -391,12 +391,18 @@ static void addSystemStatus(JsonDocument& d) {
   mo["roi_w"]       = cfg::get().motionRoiW;
   mo["roi_h"]       = cfg::get().motionRoiH;
 
+  mqtt::Stats mq = mqtt::stats();
   JsonObject m = d["mqtt"].to<JsonObject>();
-  m["enabled"]   = cfg::get().mqttEnabled;
-  m["connected"] = mqtt::connected();
+  m["enabled"]   = mq.enabled;
+  m["running"]   = mq.running;
+  m["connected"] = mq.connected;
   m["host"]      = cfg::get().mqttHost;
   m["port"]      = cfg::get().mqttPort;
-  m["error"]     = mqtt::lastError();
+  m["boot_id"]   = mq.bootId;
+  m["event_seq"] = mq.eventSeq;
+  m["queued"]    = mq.queued;
+  m["dropped"]   = mq.dropped;
+  m["error"]     = mq.error;
 
   JsonObject ota = d["ota"].to<JsonObject>();
   ota["max"]    = 1966080;
@@ -847,7 +853,8 @@ static esp_err_t metricsHandler(httpd_req_t* req) {
 
   hub::Stats h = hub::stats();
   camera::Status cs = camera::status();
-  char buf[2048];
+  mqtt::Stats mq = mqtt::stats();
+  char buf[2304];
   int n = snprintf(buf, sizeof(buf),
     "# HELP esp32cam_uptime_seconds Tiempo desde el arranque\n"
     "# TYPE esp32cam_uptime_seconds gauge\n"
@@ -877,6 +884,11 @@ static esp_err_t metricsHandler(httpd_req_t* req) {
     "esp32cam_hub_snapshot_age_ms %lu\n"
     "esp32cam_hub_clients %u\n"
     "esp32cam_stream_clients %d\n"
+    "esp32cam_mqtt_running %d\n"
+    "esp32cam_mqtt_connected %d\n"
+    "esp32cam_mqtt_event_seq %lu\n"
+    "esp32cam_mqtt_event_queued %lu\n"
+    "esp32cam_mqtt_event_dropped_total %lu\n"
     "esp32cam_reset_reason %d\n",
     (unsigned long)(millis() / 1000), cfg::boots(),
     (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
@@ -889,7 +901,9 @@ static esp_err_t metricsHandler(httpd_req_t* req) {
     (unsigned)motion::stackHighWater(), h.fps, (unsigned long)h.published,
     (unsigned long)h.delivered, (unsigned long)h.drops,
     (unsigned long)h.snapshotAgeMs, h.clients,
-    led::streamClients(), (int)esp_reset_reason());
+    led::streamClients(), mq.running ? 1 : 0, mq.connected ? 1 : 0,
+    (unsigned long)mq.eventSeq, (unsigned long)mq.queued,
+    (unsigned long)mq.dropped, (int)esp_reset_reason());
 
   httpd_resp_set_type(req, "text/plain; version=0.0.4");
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -985,9 +999,13 @@ static esp_err_t apiHealthHandler(httpd_req_t* req) {
   st["source"] = cfg::sourceName();
   st["legacy_backup"] = cfg::legacyBackup();
 
+  mqtt::Stats mq = mqtt::stats();
   JsonObject m = d["mqtt"].to<JsonObject>();
-  m["enabled"] = mqtt::enabled();
-  m["connected"] = mqtt::connected();
+  m["enabled"] = mq.enabled;
+  m["running"] = mq.running;
+  m["connected"] = mq.connected;
+  m["queued"] = mq.queued;
+  m["dropped"] = mq.dropped;
   m["optional"] = true;
 
   JsonObject n = d["net"].to<JsonObject>();

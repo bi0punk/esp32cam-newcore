@@ -88,7 +88,6 @@ void loop() {
     ota::loop();
   }
 
-  mqtt::loop();
   camera::loop();
   led::loop();
   cfg::loop();
