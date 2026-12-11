@@ -17,11 +17,13 @@
 #include <Update.h>
 #include <sys/socket.h>
 #include <esp_ota_ops.h>
+#include <mbedtls/sha256.h>
 #include <freertos/task.h>
 #include <cerrno>
 #include <climits>
 #include <cstdlib>
 #include <cstring>
+#include <strings.h>
 #include "log.h"
 
 namespace httpd {
@@ -31,6 +33,38 @@ static httpd_handle_t gStream = nullptr;
 static char gError[80] = "";
 static volatile bool gStopping = false;
 static volatile uint32_t gAuthGeneration = 0;
+
+enum class OtaState : uint8_t { Idle, Receiving, Verifying, Success, Error };
+static volatile OtaState gOtaState = OtaState::Idle;
+static volatile bool gOtaBusy = false;
+static volatile uint32_t gOtaWritten = 0;
+static volatile uint32_t gOtaTotal = 0;
+static char gOtaError[64] = "";
+static portMUX_TYPE gOtaMux = portMUX_INITIALIZER_UNLOCKED;
+
+static const char* otaStateName(OtaState s) {
+  switch (s) {
+    case OtaState::Idle:      return "idle";
+    case OtaState::Receiving: return "receiving";
+    case OtaState::Verifying: return "verifying";
+    case OtaState::Success:   return "success";
+    default:                  return "error";
+  }
+}
+
+static bool otaClaim() {
+  portENTER_CRITICAL(&gOtaMux);
+  bool ok = !gOtaBusy;
+  if (ok) gOtaBusy = true;
+  portEXIT_CRITICAL(&gOtaMux);
+  return ok;
+}
+
+static void otaRelease() {
+  portENTER_CRITICAL(&gOtaMux);
+  gOtaBusy = false;
+  portEXIT_CRITICAL(&gOtaMux);
+}
 static constexpr int      SESSION_MAX    = 4;
 static constexpr uint32_t SESSION_TTL_S  = 12UL * 3600UL;
 
@@ -404,14 +438,19 @@ static void addSystemStatus(JsonDocument& d) {
   m["dropped"]   = mq.dropped;
   m["error"]     = mq.error;
 
-  JsonObject ota = d["ota"].to<JsonObject>();
-  ota["max"]    = 1966080;
-  ota["sketch"] = ESP.getSketchSize();
-  ota["free"]   = ESP.getFreeSketchSpace();
   const esp_partition_t* run = esp_ota_get_running_partition();
-  ota["running"] = run ? run->label : "?";
   const esp_partition_t* next = esp_ota_get_next_update_partition(nullptr);
-  ota["next"] = next ? next->label : "?";
+  JsonObject ota = d["ota"].to<JsonObject>();
+  ota["max"]     = next ? next->size : 0;
+  ota["sketch"]  = ESP.getSketchSize();
+  ota["free"]    = ESP.getFreeSketchSpace();
+  ota["running"] = run ? run->label : "?";
+  ota["next"]    = next ? next->label : "?";
+  ota["state"]   = otaStateName(gOtaState);
+  ota["busy"]    = gOtaBusy;
+  ota["written"] = gOtaWritten;
+  ota["total"]   = gOtaTotal;
+  ota["error"]   = gOtaError;
 }
 
 static void addConfigJson(JsonDocument& d) {
@@ -765,61 +804,188 @@ static esp_err_t apiFactoryReset(httpd_req_t* req) {
   return res;
 }
 
-static esp_err_t apiOtaPost(httpd_req_t* req) {
-  if (!authorized(req)) return deny(req);
+struct OtaCtx {
+  httpd_req_t* req;
+  int total;
+  const esp_partition_t* part;
+  char expected[65];
+};
 
-  int total = req->content_len;
-  if (total <= 0) return badRequest(req, "content-length requerido");
-  if (total > 1966080) return badRequest(req, "firmware demasiado grande");
+static void otaFinish(OtaCtx* ctx, JsonDocument& d, int code, bool reboot) {
+  sendJson(ctx->req, d, code);
+  httpd_req_async_handler_complete(ctx->req);
+  free(ctx);
+  otaRelease();
+  if (reboot) {
+    delay(500);
+    ESP.restart();
+  }
+  vTaskDelete(nullptr);
+}
 
-  LOGF("[ota] recibiendo %d bytes\n", total);
-  if (!Update.begin(total)) {
+static void otaTask(void* arg) {
+  OtaCtx* ctx = (OtaCtx*)arg;
+  gOtaState = OtaState::Receiving;
+  gOtaError[0] = '\0';
+  gOtaWritten = 0;
+  gOtaTotal = ctx->total;
+
+  LOGF("[ota] recibiendo %d bytes en %s\n", ctx->total, ctx->part->label);
+  if (!Update.begin(ctx->total)) {
+    snprintf(gOtaError, sizeof(gOtaError), "%s", Update.errorString());
+    gOtaState = OtaState::Error;
     JsonDocument d;
     d["ok"] = false;
     d["error"] = Update.errorString();
-    return sendJson(req, d, 500);
+    otaFinish(ctx, d, 500, false);
+    return;
   }
+
+  mbedtls_sha256_context sha;
+  mbedtls_sha256_init(&sha);
+  mbedtls_sha256_starts(&sha, 0);
 
   uint8_t buf[1024];
   int written = 0;
   bool failed = false;
 
-  while (written < total) {
-    size_t want = (size_t)(total - written);
+  while (written < ctx->total) {
+    size_t want = (size_t)(ctx->total - written);
     if (want > sizeof(buf)) want = sizeof(buf);
-    int r = httpd_req_recv(req, (char*)buf, want);
+    int r = httpd_req_recv(ctx->req, (char*)buf, want);
     if (r <= 0) { failed = true; break; }
-    if (Update.write(buf, r) != (size_t)r) { failed = true; break; }
+    if (written == 0 && buf[0] != 0xE9) {
+      snprintf(gOtaError, sizeof(gOtaError), "imagen no ESP32 (magic 0x%02x)", buf[0]);
+      failed = true;
+      break;
+    }
+    if (Update.write(buf, r) != (size_t)r) {
+      snprintf(gOtaError, sizeof(gOtaError), "%s", Update.errorString());
+      failed = true;
+      break;
+    }
+    mbedtls_sha256_update(&sha, buf, r);
     written += r;
+    gOtaWritten = written;
   }
 
-  if (failed || written != total) {
+  if (failed || written != ctx->total) {
     Update.abort();
+    mbedtls_sha256_free(&sha);
+    gOtaState = OtaState::Error;
+    if (gOtaError[0] == '\0') snprintf(gOtaError, sizeof(gOtaError), "transferencia incompleta");
     JsonDocument d;
     d["ok"] = false;
-    d["error"] = "transferencia incompleta";
+    d["error"] = gOtaError;
     d["written"] = written;
-    return sendJson(req, d, 500);
+    otaFinish(ctx, d, 500, false);
+    return;
+  }
+
+  gOtaState = OtaState::Verifying;
+  unsigned char digest[32];
+  mbedtls_sha256_finish(&sha, digest);
+  mbedtls_sha256_free(&sha);
+
+  char hex[65];
+  for (int i = 0; i < 32; i++) {
+    snprintf(hex + i * 2, 3, "%02x", digest[i]);
+  }
+
+  if (ctx->expected[0] && strcasecmp(ctx->expected, hex) != 0) {
+    Update.abort();
+    snprintf(gOtaError, sizeof(gOtaError), "sha256 no coincide");
+    gOtaState = OtaState::Error;
+    JsonDocument d;
+    d["ok"] = false;
+    d["error"] = "sha256 no coincide";
+    d["sha256"] = hex;
+    otaFinish(ctx, d, 400, false);
+    return;
   }
 
   if (!Update.end(true)) {
+    snprintf(gOtaError, sizeof(gOtaError), "%s", Update.errorString());
+    gOtaState = OtaState::Error;
     JsonDocument d;
     d["ok"] = false;
     d["error"] = Update.errorString();
-    return sendJson(req, d, 500);
+    otaFinish(ctx, d, 500, false);
+    return;
   }
 
-  LOGF("[ota] firmware escrito (%d bytes), reiniciando\n", written);
+  gOtaState = OtaState::Success;
+  LOGF("[ota] firmware escrito (%d bytes) sha256=%s; reiniciando\n", written, hex);
   JsonDocument d;
   d["ok"] = true;
   d["written"] = written;
+  d["sha256"] = hex;
+  d["partition"] = ctx->part->label;
   d["msg"] = "actualizado, reiniciando";
-  esp_err_t res = sendJson(req, d);
-  delay(500);
-  ESP.restart();
-  return res;
+  otaFinish(ctx, d, 200, true);
 }
 
+static esp_err_t apiOtaPost(httpd_req_t* req) {
+  if (!authorized(req)) return deny(req);
+
+  const esp_partition_t* next = esp_ota_get_next_update_partition(nullptr);
+  if (!next) {
+    JsonDocument d;
+    d["ok"] = false;
+    d["error"] = "sin ranura OTA disponible";
+    httpd_resp_set_hdr(req, "Retry-After", "5");
+    return sendJson(req, d, 503);
+  }
+
+  int total = req->content_len;
+  if (total <= 0) return badRequest(req, "content-length requerido");
+  if ((size_t)total > next->size) {
+    JsonDocument d;
+    d["ok"] = false;
+    d["error"] = "firmware supera la ranura OTA";
+    d["max"] = next->size;
+    return sendJson(req, d, 400);
+  }
+
+  if (!otaClaim()) {
+    JsonDocument d;
+    d["ok"] = false;
+    d["error"] = "actualizacion en curso";
+    httpd_resp_set_hdr(req, "Retry-After", "2");
+    return sendJson(req, d, 503);
+  }
+
+  OtaCtx* ctx = (OtaCtx*)malloc(sizeof(OtaCtx));
+  if (!ctx) {
+    otaRelease();
+    JsonDocument d;
+    d["ok"] = false;
+    d["error"] = "sin memoria para OTA";
+    return sendJson(req, d, 500);
+  }
+
+  ctx->total = total;
+  ctx->part = next;
+  ctx->expected[0] = '\0';
+  httpd_req_get_hdr_value_str(req, "X-Firmware-SHA256", ctx->expected, sizeof(ctx->expected));
+
+  httpd_req_t* copy = nullptr;
+  if (httpd_req_async_handler_begin(req, &copy) != ESP_OK || copy == nullptr) {
+    free(ctx);
+    otaRelease();
+    return ESP_FAIL;
+  }
+  ctx->req = copy;
+
+  if (xTaskCreatePinnedToCore(otaTask, "ota", 8192, ctx, 3, nullptr, 1) != pdPASS) {
+    httpd_req_async_handler_complete(copy);
+    free(ctx);
+    otaRelease();
+    return ESP_FAIL;
+  }
+
+  return ESP_OK;
+}
 
 static esp_err_t apiEvents(httpd_req_t* req) {
   if (!authorized(req)) return deny(req);

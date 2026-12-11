@@ -56,7 +56,7 @@ check_code "status API (401 sin auth)" 401 "$C"
 C="$(http "$TMP/status.json" -u "$AUTH" "$BASE/api/v1/status")"
 check_code "status API (auth)" 200 "$C"
 json_ok "status JSON completo" "$TMP/status.json" \
-  'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is True; assert "camera" in d and "config" in d and "hub" in d; assert d["mqtt"]["running"] is True'
+  'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is True; assert "camera" in d and "config" in d and "hub" in d; assert d["mqtt"]["running"] is True; assert "state" in d["ota"] and "busy" in d["ota"]'
 
 C="$(http "$TMP/config.json" -u "$AUTH" "$BASE/api/v1/config")"
 check_code "config GET" 200 "$C"

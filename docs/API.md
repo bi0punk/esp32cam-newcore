@@ -188,6 +188,21 @@ del frame retenido para snapshot.
 | POST | `/api/v1/ota` | cuerpo binario (`application/octet-stream`), máx. 1,9 MB |
 | POST | `/api/v1/motion/test` | dispara un evento sintético |
 
+## OTA
+
+`POST /api/v1/ota` recibe una imagen de aplicación (`0x10000`, no la merged) en
+una tarea asíncrona: el API sigue respondiendo y el progreso aparece en
+`status.ota` (`state`, `busy`, `written`, `total`, `error`).
+
+- Se valida la ranura inactiva y que el tamaño no la supere.
+- Se exige magic ESP32 (`0xE9`); una imagen merged se rechaza por tamaño.
+- `X-Firmware-SHA256: <hex>` es opcional; si se envía, la actualización se
+  aborta cuando no coincide. La respuesta incluye `sha256` y `partition`.
+- Un segundo intento concurrente recibe `503` con `Retry-After`.
+- Estados: `receiving`, `verifying`, `success`, `error`. Tras el éxito se
+  reinicia en la ranura nueva; conservar recuperación USB hasta validar el
+  arranque.
+
 ## MQTT
 
 Topics por defecto (`mqttBase = esp32cam`):
