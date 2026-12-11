@@ -966,15 +966,64 @@ static esp_err_t streamHandler(httpd_req_t* req) {
 // ---------------------------------------------------------------------------
 // Registro
 // ---------------------------------------------------------------------------
-static void addRoute(httpd_handle_t h, const char* uri, httpd_method_t method,
-                     esp_err_t (*fn)(httpd_req_t*)) {
+struct Route {
+  const char* uri;
+  httpd_method_t method;
+  esp_err_t (*handler)(httpd_req_t*);
+};
+
+static constexpr Route API_ROUTES[] = {
+  {"/",                     HTTP_GET,  indexHandler},
+  {"/status",               HTTP_GET,  statusHandler},
+  {"/capture",              HTTP_GET,  captureHandler},
+  {"/control",              HTTP_GET,  controlHandler},
+  {"/healthz",              HTTP_GET,  healthzHandler},
+  {"/api/v1/login",         HTTP_POST, apiLogin},
+  {"/api/v1/logout",        HTTP_POST, apiLogout},
+  {"/api/v1/status",        HTTP_GET,  apiStatusHandler},
+  {"/api/v1/config",        HTTP_GET,  apiConfigGet},
+  {"/api/v1/config",        HTTP_POST, apiConfigPost},
+  {"/api/v1/snapshot",      HTTP_GET,  apiSnapshot},
+  {"/api/v1/ota",           HTTP_POST, apiOtaPost},
+  {"/api/v1/events",        HTTP_GET,  apiEvents},
+  {"/api/v1/motion/test",   HTTP_POST, apiMotionTest},
+  {"/api/v1/metrics",       HTTP_GET,  metricsHandler},
+  {"/api/v1/logs",          HTTP_GET,  logsHandler},
+  {"/api/v1/reboot",        HTTP_POST, apiReboot},
+  {"/api/v1/factory-reset", HTTP_POST, apiFactoryReset},
+};
+
+static constexpr Route STREAM_ROUTES[] = {
+  {"/stream", HTTP_GET, streamHandler},
+};
+
+static constexpr size_t API_ROUTE_COUNT    = sizeof(API_ROUTES) / sizeof(API_ROUTES[0]);
+static constexpr size_t STREAM_ROUTE_COUNT = sizeof(STREAM_ROUTES) / sizeof(STREAM_ROUTES[0]);
+
+static esp_err_t addRoute(httpd_handle_t h, const Route& r) {
   httpd_uri_t u;
   memset(&u, 0, sizeof(u));
-  u.uri = uri;
-  u.method = method;
-  u.handler = fn;
+  u.uri = r.uri;
+  u.method = r.method;
+  u.handler = r.handler;
   u.user_ctx = nullptr;
-  httpd_register_uri_handler(h, &u);
+  return httpd_register_uri_handler(h, &u);
+}
+
+// Registra la tabla completa y comprueba cada alta. Si una ruta requerida
+// falla, el llamador cierra el servidor para no dejarlo a medias.
+static bool registerRoutes(httpd_handle_t h, const Route* routes, size_t n,
+                           const char* server) {
+  for (size_t i = 0; i < n; i++) {
+    esp_err_t err = addRoute(h, routes[i]);
+    if (err != ESP_OK) {
+      snprintf(gError, sizeof(gError), "%s: ruta %s fallo (0x%x)",
+               server, routes[i].uri, err);
+      LOGF("[http] %s\n", gError);
+      return false;
+    }
+  }
+  return true;
 }
 
 bool begin() {
@@ -983,7 +1032,7 @@ bool begin() {
   if (!gApi) {
     httpd_config_t cfgApi = HTTPD_DEFAULT_CONFIG();
     cfgApi.server_port        = HTTP_PORT;
-    cfgApi.max_uri_handlers   = 16;
+    cfgApi.max_uri_handlers   = (uint16_t)API_ROUTE_COUNT;
     cfgApi.max_open_sockets   = 5;
     cfgApi.lru_purge_enable   = true;
     cfgApi.stack_size         = 8192;
@@ -995,31 +1044,18 @@ bool begin() {
       return false;
     }
 
-    addRoute(gApi, "/",                    HTTP_GET,  indexHandler);
-    addRoute(gApi, "/status",              HTTP_GET,  statusHandler);
-    addRoute(gApi, "/capture",             HTTP_GET,  captureHandler);
-    addRoute(gApi, "/control",             HTTP_GET,  controlHandler);
-    addRoute(gApi, "/healthz",             HTTP_GET,  healthzHandler);
-    addRoute(gApi, "/api/v1/login",        HTTP_POST, apiLogin);
-    addRoute(gApi, "/api/v1/logout",       HTTP_POST, apiLogout);
-    addRoute(gApi, "/api/v1/status",       HTTP_GET,  apiStatusHandler);
-    addRoute(gApi, "/api/v1/config",       HTTP_GET,  apiConfigGet);
-    addRoute(gApi, "/api/v1/config",       HTTP_POST, apiConfigPost);
-    addRoute(gApi, "/api/v1/snapshot",     HTTP_GET,  apiSnapshot);
-    addRoute(gApi, "/api/v1/ota",          HTTP_POST, apiOtaPost);
-    addRoute(gApi, "/api/v1/events",       HTTP_GET,  apiEvents);
-    addRoute(gApi, "/api/v1/motion/test",  HTTP_POST, apiMotionTest);
-    addRoute(gApi, "/api/v1/metrics",      HTTP_GET,  metricsHandler);
-    addRoute(gApi, "/api/v1/logs",         HTTP_GET,  logsHandler);
-    addRoute(gApi, "/api/v1/reboot",       HTTP_POST, apiReboot);
-    addRoute(gApi, "/api/v1/factory-reset",HTTP_POST, apiFactoryReset);
+    if (!registerRoutes(gApi, API_ROUTES, API_ROUTE_COUNT, "API")) {
+      httpd_stop(gApi);
+      gApi = nullptr;
+      return false;
+    }
   }
 
   if (!gStream) {
     httpd_config_t cfgStream = HTTPD_DEFAULT_CONFIG();
     cfgStream.server_port      = STREAM_PORT;
     cfgStream.ctrl_port        = HTTP_PORT + 1000;
-    cfgStream.max_uri_handlers = 2;
+    cfgStream.max_uri_handlers = (uint16_t)STREAM_ROUTE_COUNT;
     cfgStream.max_open_sockets = 4;
     cfgStream.lru_purge_enable = true;
     cfgStream.stack_size       = 8192;
@@ -1030,10 +1066,17 @@ bool begin() {
       gStream = nullptr;
       return false;
     }
-    addRoute(gStream, "/stream", HTTP_GET, streamHandler);
+
+    if (!registerRoutes(gStream, STREAM_ROUTES, STREAM_ROUTE_COUNT, "stream")) {
+      httpd_stop(gStream);
+      gStream = nullptr;
+      return false;
+    }
   }
 
-  LOGF("[http] API :%d  stream :%d\n", HTTP_PORT, STREAM_PORT);
+  LOGF("[http] API :%d (%u rutas)  stream :%d (%u rutas)\n",
+       HTTP_PORT, (unsigned)API_ROUTE_COUNT,
+       STREAM_PORT, (unsigned)STREAM_ROUTE_COUNT);
   return true;
 }
 
