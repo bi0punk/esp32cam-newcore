@@ -1,33 +1,133 @@
 #!/usr/bin/env bash
-# Verificación funcional de la v2.
+# Verificación funcional de la cámara. Devuelve 0 solo si todo pasa.
+# Uso: ./verify.sh [ip]   (o CAM_IP=... AUTH=usuario:clave)
 set -uo pipefail
-IP="${1:-192.168.1.15}"
+
+IP="${1:-${CAM_IP:-192.168.1.15}}"
 AUTH="${AUTH:-admin:esp32cam}"
+BASE="http://$IP"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+PASS=0
 FAIL=0
 
-check() {
-  local name="$1"; shift
-  if "$@" >/dev/null 2>&1; then
-    echo "  OK   $name"
-  else
-    echo "  FAIL $name"; FAIL=1
-  fi
+ok()  { echo "  OK   $1"; PASS=$((PASS + 1)); }
+bad() { echo "  FAIL $1"; FAIL=$((FAIL + 1)); }
+
+http() {
+  local out="$1"; shift
+  curl -sS --connect-timeout 2 --max-time 10 \
+    -o "$out" -w '%{http_code}' "$@" 2>"$TMP/curl.err" || true
 }
 
-echo "== Verificando $IP"
-check "healthz (sin auth)"      curl -fsS --max-time 5 "http://$IP/healthz"
-check "status API (401 bloquea)" bash -c "! curl -fsS --max-time 5 'http://$IP/api/v1/status'"
-check "status API (auth)"       curl -fsS --max-time 5 -u "$AUTH" "http://$IP/api/v1/status"
-check "healthz con auth"        curl -fsS --max-time 5 -u "$AUTH" "http://$IP/healthz"
-check "UI autenticada"          curl -fsS --max-time 8 -u "$AUTH" "http://$IP/"
-check "captura JPEG"            bash -c "curl -fsS --max-time 10 -u '$AUTH' 'http://$IP/capture' -o /tmp/cam.jpg && file /tmp/cam.jpg | grep -q JPEG"
-check "snapshot API"            bash -c "curl -fsS --max-time 10 -u '$AUTH' 'http://$IP/api/v1/snapshot' -o /tmp/snap.jpg && file /tmp/snap.jpg | grep -q JPEG"
-check "stream :81"              bash -c "curl -fsS --max-time 4 -u '$AUTH' 'http://$IP:81/stream' -o /tmp/stream.mjpg; [ \$(grep -c $'\xff\xd8' /tmp/stream.mjpg 2>/dev/null || echo 0) -gt 0 ] || [ -s /tmp/stream.mjpg ]"
-check "info hub"                bash -c "curl -fsS --max-time 5 -u '$AUTH' 'http://$IP/api/v1/status' | grep -q '\"hub\"'"
-check "info motion"             bash -c "curl -fsS --max-time 5 -u '$AUTH' 'http://$IP/api/v1/status' | grep -q '\"motion\"'"
-check "info MQTT"               bash -c "curl -fsS --max-time 5 -u '$AUTH' 'http://$IP/api/v1/status' | grep -q '\"mqtt\"'"
-check "info OTA"                bash -c "curl -fsS --max-time 5 -u '$AUTH' 'http://$IP/api/v1/status' | grep -q '\"ota\"'"
+check_code() {
+  local name="$1" want="$2" got="$3"
+  if [ "$got" = "$want" ]; then ok "$name"; else bad "$name (HTTP $got, esperado $want)"; fi
+}
+
+json_ok() {
+  local name="$1" file="$2" script="$3"
+  if python3 -c "$script" "$file" >/dev/null 2>&1; then ok "$name"; else bad "$name"; fi
+}
+
+echo "== Verificando $BASE"
+
+C="$(http "$TMP/healthz.json" "$BASE/healthz")"
+check_code "healthz (sin auth)" 200 "$C"
+json_ok "healthz JSON" "$TMP/healthz.json" \
+  'import json,sys; d=json.load(open(sys.argv[1])); assert d["status"] in ("ok","degraded") and "camera" in d'
+
+C="$(http "$TMP/unauth.json" "$BASE/api/v1/status")"
+check_code "status API (401 sin auth)" 401 "$C"
+
+C="$(http "$TMP/status.json" -u "$AUTH" "$BASE/api/v1/status")"
+check_code "status API (auth)" 200 "$C"
+json_ok "status JSON completo" "$TMP/status.json" \
+  'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is True; assert "camera" in d and "config" in d and "hub" in d'
+
+C="$(http "$TMP/config.json" -u "$AUTH" "$BASE/api/v1/config")"
+check_code "config GET" 200 "$C"
+json_ok "config sin secretos" "$TMP/config.json" \
+  'import json,sys; c=json.load(open(sys.argv[1]))["config"]; assert "pass" not in c and "authPass" not in c and "mqttPass" not in c; assert "config_revision" in c'
+
+C="$(http "$TMP/ui.html" -D "$TMP/ui.hdr" "$BASE/")"
+check_code "UI raíz" 200 "$C"
+if grep -qi '^Content-Security-Policy:' "$TMP/ui.hdr" && grep -q '<!doctype html>' "$TMP/ui.html"; then
+  ok "UI con CSP"
+else
+  bad "UI con CSP"
+fi
+
+C="$(http "$TMP/legacy.json" -u "$AUTH" "$BASE/status")"
+check_code "status legacy" 200 "$C"
+
+C="$(http "$TMP/invalid.json" -u "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"__verify_unknown__":1}' "$BASE/api/v1/config")"
+check_code "config rechaza clave desconocida" 400 "$C"
+json_ok "config error con campo" "$TMP/invalid.json" \
+  'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is False and d["field"]=="__verify_unknown__"'
+
+REV0="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["config"]["config_revision"])' "$TMP/status.json")"
+FPS="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["config"]["fps"])' "$TMP/status.json")"
+C="$(http "$TMP/noop.json" -u "$AUTH" -H 'Content-Type: application/json' \
+  -d "{\"fps\":$FPS}" "$BASE/api/v1/config")"
+check_code "config no-op" 200 "$C"
+json_ok "config no-op persistido" "$TMP/noop.json" \
+  'import json,sys; d=json.load(open(sys.argv[1])); assert d["ok"] is True and d["persisted"] is True'
+C="$(http "$TMP/status2.json" -u "$AUTH" "$BASE/api/v1/status")"
+REV1="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["config"]["config_revision"])' "$TMP/status2.json")"
+if [ "$C" = 200 ] && [ "$REV0" = "$REV1" ]; then
+  ok "revisión estable sin cambios"
+else
+  bad "revisión estable sin cambios ($REV0 -> $REV1, HTTP $C)"
+fi
+
+C="$(http "$TMP/snap.jpg" -D "$TMP/snap.hdr" -u "$AUTH" "$BASE/api/v1/snapshot")"
+if [ "$C" = 200 ] && grep -qi '^Content-Type: image/jpeg' "$TMP/snap.hdr" \
+   && python3 -c 'import sys; assert open(sys.argv[1],"rb").read(2)==b"\xff\xd8"' "$TMP/snap.jpg" 2>/dev/null; then
+  ok "snapshot JPEG"
+else
+  bad "snapshot JPEG (HTTP $C)"
+fi
+
+C="$(http "$TMP/cap.jpg" -D "$TMP/cap.hdr" -u "$AUTH" "$BASE/capture")"
+if [ "$C" = 200 ] && grep -qi '^Content-Type: image/jpeg' "$TMP/cap.hdr" \
+   && python3 -c 'import sys; assert open(sys.argv[1],"rb").read(2)==b"\xff\xd8"' "$TMP/cap.jpg" 2>/dev/null; then
+  ok "capture JPEG"
+else
+  bad "capture JPEG (HTTP $C)"
+fi
+
+curl -sS --connect-timeout 2 --max-time 4 -u "$AUTH" \
+  -D "$TMP/stream.hdr" -o "$TMP/stream.bin" "$BASE:81/stream" 2>/dev/null || true
+if grep -qi '^Content-Type: multipart/x-mixed-replace' "$TMP/stream.hdr" \
+   && grep -aq -- '--123456789000000000000987654321' "$TMP/stream.bin"; then
+  ok "stream MJPEG :81"
+else
+  bad "stream MJPEG :81"
+fi
+
+C="$(http "$TMP/reboot401.json" -X POST "$BASE/api/v1/reboot")"
+check_code "reboot existe y exige auth" 401 "$C"
+C="$(http "$TMP/factory401.json" -X POST "$BASE/api/v1/factory-reset")"
+check_code "factory-reset existe y exige auth" 401 "$C"
+C="$(http "$TMP/ota401.json" -X POST "$BASE/api/v1/ota")"
+check_code "OTA exige auth" 401 "$C"
+
+C="$(http "$TMP/metrics.txt" -u "$AUTH" "$BASE/api/v1/metrics")"
+if [ "$C" = 200 ] && grep -q '^esp32cam_uptime_seconds ' "$TMP/metrics.txt"; then
+  ok "métricas Prometheus"
+else
+  bad "métricas Prometheus (HTTP $C)"
+fi
+
+C="$(http "$TMP/logs.json" -u "$AUTH" "$BASE/api/v1/logs?lines=5")"
+check_code "logs" 200 "$C"
+C="$(http "$TMP/events.json" -u "$AUTH" "$BASE/api/v1/events")"
+check_code "eventos" 200 "$C"
 
 echo
-if [ "$FAIL" -eq 0 ]; then echo "TODO OK"; else echo "HAY FALLOS"; fi
-exit "$FAIL"
+echo "== $PASS OK, $FAIL fallo(s)"
+[ "$FAIL" -eq 0 ] || exit 1
+echo "TODO OK"

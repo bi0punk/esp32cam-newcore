@@ -21,6 +21,10 @@ Todas las versiones relevantes de **esp32cam-newcore**.
   `esp32cam-newcore`, `build/manifest.json` con commit, versión, tamaños y
   SHA-256, y CI que compila desde el ZIP fuente y publica los artefactos.
 - `build.sh` deriva esptool/core de Arduino CLI (sin rutas personales fijas).
+- `verify.sh` comprueba 24 casos (auth, JSON, errores por campo, JPEG, stream,
+  métricas, revisión de config) con temporales por invocación y sin `bash -c`.
+- `ota.sh` valida archivo, magic ESP32 y tamaño de ranura; usa timeouts separados
+  y devuelve error ante fallo de red, HTTP distinto de 200 o respuesta no OK.
 
 ### Corregido
 
