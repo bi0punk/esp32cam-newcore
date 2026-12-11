@@ -7,6 +7,17 @@ namespace cfg {
 
 static constexpr uint16_t CONFIG_VERSION = 1;
 
+// Límites únicos compartidos por defaults/clamp/API/consola.
+static constexpr int FRAMESIZE_MAX     = 13;
+static constexpr int QUALITY_MAX       = 63;
+static constexpr int FPS_MIN           = 1;
+static constexpr int FPS_MAX           = 25;
+static constexpr int LED_INTENSITY_MAX = 255;
+static constexpr int MOTION_SENS_MIN   = 1;
+static constexpr int MOTION_SENS_MAX   = 100;
+static constexpr int MOTION_COOL_MIN   = 1;
+static constexpr int MOTION_COOL_MAX   = 300;
+
 static Data   g;
 static Preferences prefs;
 static bool   gDirty = false;
@@ -17,6 +28,16 @@ static char* copyStr(char* dst, size_t dstLen, const String& src) {
   strncpy(dst, src.c_str(), dstLen - 1);
   dst[dstLen - 1] = '\0';
   return dst;
+}
+
+// Copia validando longitud mínima/máxima. No escribe nada si falla.
+static bool copyChecked(char* dst, size_t dstLen, const char* src,
+                        size_t minLen, size_t maxLen) {
+  if (!dst || !src) return false;
+  size_t n = strlen(src);
+  if (n < minLen || n > maxLen || n >= dstLen) return false;
+  memcpy(dst, src, n + 1);
+  return true;
 }
 
 static void defaults() {
@@ -56,9 +77,9 @@ static void defaults() {
 }
 
 static void clampValues() {
-  if (g.framesize > 15) g.framesize = 10;
-  if (g.quality   > 63) g.quality   = 14;
-  if (g.fps < 1 || g.fps > 25) g.fps = 15;
+  if (g.framesize > FRAMESIZE_MAX) g.framesize = 10;
+  if (g.quality   > QUALITY_MAX)   g.quality   = 14;
+  if (g.fps < FPS_MIN || g.fps > FPS_MAX) g.fps = 15;
   if (g.brightness < -2) g.brightness = -2;
   if (g.brightness >  2) g.brightness =  2;
   if (g.contrast   < -2) g.contrast   = -2;
@@ -74,8 +95,10 @@ static void clampValues() {
   if (g.mqttDiscPrefix[0] == '\0') copyStr(g.mqttDiscPrefix, sizeof(g.mqttDiscPrefix), "homeassistant");
   if (g.mqttDevName[0] == '\0') copyStr(g.mqttDevName, sizeof(g.mqttDevName), "ESP32-CAM");
   if (g.mqttPort == 0) g.mqttPort = 1883;
-  if (g.motionSensitivity < 1 || g.motionSensitivity > 100) g.motionSensitivity = 60;
-  if (g.motionCooldown < 1 || g.motionCooldown > 300) g.motionCooldown = 10;
+  if (g.motionSensitivity < MOTION_SENS_MIN || g.motionSensitivity > MOTION_SENS_MAX)
+    g.motionSensitivity = 60;
+  if (g.motionCooldown < MOTION_COOL_MIN || g.motionCooldown > MOTION_COOL_MAX)
+    g.motionCooldown = 10;
   if (g.motionRoiW < 5 || g.motionRoiW > 100) g.motionRoiW = 100;
   if (g.motionRoiH < 5 || g.motionRoiH > 100) g.motionRoiH = 100;
   if (g.motionRoiX > 100 - g.motionRoiW) g.motionRoiX = 100 - g.motionRoiW;
@@ -200,98 +223,128 @@ void factoryReset() {
 const char* versionTag() { return "v1"; }
 uint16_t boots() { return gBoots; }
 
-bool setRoi(int x, int y, int w, int h) {
+bool setString(Data& d, const char* key, const char* value) {
+  if (!key || !value) return false;
+
+  if (!strcmp(key, "ssid"))           return copyChecked(d.ssid,     sizeof(d.ssid),     value, 1, 32);
+  if (!strcmp(key, "pass"))           return copyChecked(d.pass,     sizeof(d.pass),     value, 0, 63);
+  if (!strcmp(key, "hostname"))       return copyChecked(d.hostname, sizeof(d.hostname), value, 1, 31);
+  if (!strcmp(key, "authUser"))       return copyChecked(d.authUser, sizeof(d.authUser), value, 3, 31);
+  if (!strcmp(key, "authPass"))       return copyChecked(d.authPass, sizeof(d.authPass), value, 4, 63);
+  if (!strcmp(key, "mqttHost"))       return copyChecked(d.mqttHost, sizeof(d.mqttHost), value, 0, 63);
+  if (!strcmp(key, "mqttUser"))       return copyChecked(d.mqttUser, sizeof(d.mqttUser), value, 0, 31);
+  if (!strcmp(key, "mqttPass"))       return copyChecked(d.mqttPass, sizeof(d.mqttPass), value, 0, 63);
+  if (!strcmp(key, "mqttBase"))       return copyChecked(d.mqttBase, sizeof(d.mqttBase), value, 1, 31);
+  if (!strcmp(key, "mqttDiscPrefix")) return copyChecked(d.mqttDiscPrefix, sizeof(d.mqttDiscPrefix), value, 1, 31);
+  if (!strcmp(key, "mqttDevName"))    return copyChecked(d.mqttDevName, sizeof(d.mqttDevName), value, 1, 31);
+  return false;
+}
+
+bool setRoi(Data& d, int x, int y, int w, int h) {
   if (x < 0 || x > 95 || y < 0 || y > 95) return false;
   if (w < 5 || w > 100 || h < 5 || h > 100) return false;
   if (x + w > 100 || y + h > 100) return false;
-  g.motionRoiX = (uint8_t)x;
-  g.motionRoiY = (uint8_t)y;
-  g.motionRoiW = (uint8_t)w;
-  g.motionRoiH = (uint8_t)h;
-  gDirty = true;
-  gDirtySince = millis();
+  d.motionRoiX = (uint8_t)x;
+  d.motionRoiY = (uint8_t)y;
+  d.motionRoiW = (uint8_t)w;
+  d.motionRoiH = (uint8_t)h;
   return true;
 }
 
-bool applyVar(const char* var, int value) {
+bool applyVar(Data& d, const char* var, int value) {
   if (!var) return false;
 
   if (!strcmp(var, "framesize")) {
-    if (value < 0 || value > 13) return false;
-    g.framesize = (uint8_t)value;
+    if (value < 0 || value > FRAMESIZE_MAX) return false;
+    d.framesize = (uint8_t)value;
   } else if (!strcmp(var, "quality")) {
-    if (value < 0 || value > 63) return false;
-    g.quality = (uint8_t)value;
+    if (value < 0 || value > QUALITY_MAX) return false;
+    d.quality = (uint8_t)value;
   } else if (!strcmp(var, "fps")) {
-    if (value < 1 || value > 25) return false;
-    g.fps = (uint8_t)value;
+    if (value < FPS_MIN || value > FPS_MAX) return false;
+    d.fps = (uint8_t)value;
   } else if (!strcmp(var, "brightness")) {
     if (value < -2 || value > 2) return false;
-    g.brightness = (int8_t)value;
+    d.brightness = (int8_t)value;
   } else if (!strcmp(var, "contrast")) {
     if (value < -2 || value > 2) return false;
-    g.contrast = (int8_t)value;
+    d.contrast = (int8_t)value;
   } else if (!strcmp(var, "saturation")) {
     if (value < -2 || value > 2) return false;
-    g.saturation = (int8_t)value;
+    d.saturation = (int8_t)value;
   } else if (!strcmp(var, "hmirror")) {
     if (value != 0 && value != 1) return false;
-    g.hmirror = value;
+    d.hmirror = value;
   } else if (!strcmp(var, "vflip")) {
     if (value != 0 && value != 1) return false;
-    g.vflip = value;
+    d.vflip = value;
   } else if (!strcmp(var, "led_intensity")) {
-    if (value < 0 || value > 255) return false;
-    g.ledIntensity = (uint8_t)value;
+    if (value < 0 || value > LED_INTENSITY_MAX) return false;
+    d.ledIntensity = (uint8_t)value;
   } else if (!strcmp(var, "led_enabled")) {
     if (value != 0 && value != 1) return false;
-    g.ledEnabled = value;
+    d.ledEnabled = value;
   } else if (!strcmp(var, "otaArduino")) {
     if (value != 0 && value != 1) return false;
-    g.otaArduino = value;
+    d.otaArduino = value;
   } else if (!strcmp(var, "mqttEnabled")) {
     if (value != 0 && value != 1) return false;
-    g.mqttEnabled = value;
+    d.mqttEnabled = value;
   } else if (!strcmp(var, "mqttPort")) {
     if (value < 1 || value > 65535) return false;
-    g.mqttPort = (uint16_t)value;
+    d.mqttPort = (uint16_t)value;
   } else if (!strcmp(var, "mqttDisc")) {
     if (value != 0 && value != 1) return false;
-    g.mqttDisc = value;
+    d.mqttDisc = value;
   } else if (!strcmp(var, "mqttSnapInterval")) {
     if (value < 0 || value > 3600) return false;
-    g.mqttSnapInterval = (uint16_t)value;
+    d.mqttSnapInterval = (uint16_t)value;
   } else if (!strcmp(var, "motionEnabled")) {
     if (value != 0 && value != 1) return false;
-    g.motionEnabled = value;
+    d.motionEnabled = value;
   } else if (!strcmp(var, "motionSensitivity")) {
-    if (value < 1 || value > 100) return false;
-    g.motionSensitivity = (uint8_t)value;
+    if (value < MOTION_SENS_MIN || value > MOTION_SENS_MAX) return false;
+    d.motionSensitivity = (uint8_t)value;
   } else if (!strcmp(var, "motionCooldown")) {
-    if (value < 1 || value > 300) return false;
-    g.motionCooldown = (uint16_t)value;
+    if (value < MOTION_COOL_MIN || value > MOTION_COOL_MAX) return false;
+    d.motionCooldown = (uint16_t)value;
   } else if (!strcmp(var, "motionRoiX")) {
     if (value < 0 || value > 95) return false;
-    if (value + g.motionRoiW > 100) return false;
-    g.motionRoiX = (uint8_t)value;
+    if (value + d.motionRoiW > 100) return false;
+    d.motionRoiX = (uint8_t)value;
   } else if (!strcmp(var, "motionRoiY")) {
     if (value < 0 || value > 95) return false;
-    if (value + g.motionRoiH > 100) return false;
-    g.motionRoiY = (uint8_t)value;
+    if (value + d.motionRoiH > 100) return false;
+    d.motionRoiY = (uint8_t)value;
   } else if (!strcmp(var, "motionRoiW")) {
     if (value < 5 || value > 100) return false;
-    if (g.motionRoiX + value > 100) return false;
-    g.motionRoiW = (uint8_t)value;
+    if (d.motionRoiX + value > 100) return false;
+    d.motionRoiW = (uint8_t)value;
   } else if (!strcmp(var, "motionRoiH")) {
     if (value < 5 || value > 100) return false;
-    if (g.motionRoiY + value > 100) return false;
-    g.motionRoiH = (uint8_t)value;
+    if (d.motionRoiY + value > 100) return false;
+    d.motionRoiH = (uint8_t)value;
   } else {
     return false;
   }
 
-  gDirty = true;
-  gDirtySince = millis();
+  return true;
+}
+
+void replace(const Data& d) {
+  g = d;
+  markDirty();
+}
+
+bool setRoi(int x, int y, int w, int h) {
+  if (!setRoi(g, x, y, w, h)) return false;
+  markDirty();
+  return true;
+}
+
+bool applyVar(const char* var, int value) {
+  if (!applyVar(g, var, value)) return false;
+  markDirty();
   return true;
 }
 

@@ -203,6 +203,14 @@ static esp_err_t badRequest(httpd_req_t* req, const char* msg) {
   return sendJson(req, d, 400);
 }
 
+static esp_err_t badField(httpd_req_t* req, const char* field, const char* msg) {
+  JsonDocument d;
+  d["ok"] = false;
+  d["error"] = msg;
+  if (field && *field) d["field"] = field;
+  return sendJson(req, d, 400);
+}
+
 // Lee el cuerpo completo de la petición (máx. MAX_BODY_LEN).
 static char* readBody(httpd_req_t* req, int* outLen) {
   int total = req->content_len;
@@ -483,124 +491,73 @@ static esp_err_t apiConfigPost(httpd_req_t* req) {
 
   if (!d.is<JsonObject>()) return badRequest(req, "se esperaba un objeto");
 
+  // 1) Validar todo sobre una copia: si algo falla, ni RAM ni NVS cambian.
+  cfg::Data candidate = cfg::get();
+  bool configTouched = false;
   bool reboot = false;
   bool mqttTouched = false;
-  cfg::Data& c = cfg::get();
-
-  // ROI de movimiento: se valida como conjunto antes de aplicar nada.
-  int rx = c.motionRoiX, ry = c.motionRoiY, rw = c.motionRoiW, rh = c.motionRoiH;
   bool roiTouched = false;
-  for (JsonPair kv : d.as<JsonObject>()) {
-    const char* k = kv.key().c_str();
-    if (strncmp(k, "motionRoi", 9) != 0) continue;
-    if (!kv.value().is<int>()) return badRequest(req, "ROI invalido");
-    int v = kv.value().as<int>();
-    if (!strcmp(k, "motionRoiX")) rx = v;
-    else if (!strcmp(k, "motionRoiY")) ry = v;
-    else if (!strcmp(k, "motionRoiW")) rw = v;
-    else if (!strcmp(k, "motionRoiH")) rh = v;
-    roiTouched = true;
-  }
-  if (roiTouched && !cfg::setRoi(rx, ry, rw, rh)) {
-    return badRequest(req, "ROI fuera de rango");
-  }
+  int rx = candidate.motionRoiX, ry = candidate.motionRoiY;
+  int rw = candidate.motionRoiW, rh = candidate.motionRoiH;
 
   for (JsonPair kv : d.as<JsonObject>()) {
     const char* key = kv.key().c_str();
     JsonVariant v = kv.value();
-    if (strncmp(key, "motionRoi", 9) == 0) continue;
 
-    if (!strcmp(key, "ssid")) {
-      if (!v.is<const char*>()) return badRequest(req, "ssid invalido");
-      const char* s = v.as<const char*>();
-      if (!s || strlen(s) == 0 || strlen(s) > 32) return badRequest(req, "ssid fuera de rango");
-      strncpy(c.ssid, s, sizeof(c.ssid) - 1);
-      c.ssid[sizeof(c.ssid) - 1] = '\0';
-      reboot = true;
-    } else if (!strcmp(key, "pass")) {
-      if (!v.is<const char*>()) return badRequest(req, "pass invalido");
-      const char* s = v.as<const char*>();
-      if (!s || strlen(s) > 63) return badRequest(req, "pass fuera de rango");
-      strncpy(c.pass, s, sizeof(c.pass) - 1);
-      c.pass[sizeof(c.pass) - 1] = '\0';
-      reboot = true;
-    } else if (!strcmp(key, "hostname")) {
-      if (!v.is<const char*>()) return badRequest(req, "hostname invalido");
-      const char* s = v.as<const char*>();
-      if (!s || strlen(s) == 0 || strlen(s) > 31) return badRequest(req, "hostname fuera de rango");
-      strncpy(c.hostname, s, sizeof(c.hostname) - 1);
-      c.hostname[sizeof(c.hostname) - 1] = '\0';
-      reboot = true;
-    } else if (!strcmp(key, "authUser")) {
-      if (!v.is<const char*>()) return badRequest(req, "authUser invalido");
-      const char* s = v.as<const char*>();
-      if (!s || strlen(s) < 3 || strlen(s) > 31) return badRequest(req, "authUser fuera de rango");
-      strncpy(c.authUser, s, sizeof(c.authUser) - 1);
-      c.authUser[sizeof(c.authUser) - 1] = '\0';
-    } else if (!strcmp(key, "mqttHost")) {
-      if (!v.is<const char*>()) return badRequest(req, "mqttHost invalido");
-      const char* s = v.as<const char*>();
-      if (!s || strlen(s) > 63) return badRequest(req, "mqttHost fuera de rango");
-      strncpy(c.mqttHost, s, sizeof(c.mqttHost) - 1);
-      c.mqttHost[sizeof(c.mqttHost) - 1] = '\0';
-      mqttTouched = true;
-    } else if (!strcmp(key, "mqttUser")) {
-      if (!v.is<const char*>()) return badRequest(req, "mqttUser invalido");
-      const char* s = v.as<const char*>();
-      if (strlen(s) > 31) return badRequest(req, "mqttUser fuera de rango");
-      strncpy(c.mqttUser, s, sizeof(c.mqttUser) - 1);
-      c.mqttUser[sizeof(c.mqttUser) - 1] = '\0';
-      mqttTouched = true;
-    } else if (!strcmp(key, "mqttPass")) {
-      if (!v.is<const char*>()) return badRequest(req, "mqttPass invalido");
-      const char* s = v.as<const char*>();
-      if (strlen(s) > 63) return badRequest(req, "mqttPass fuera de rango");
-      strncpy(c.mqttPass, s, sizeof(c.mqttPass) - 1);
-      c.mqttPass[sizeof(c.mqttPass) - 1] = '\0';
-      mqttTouched = true;
-    } else if (!strcmp(key, "mqttBase")) {
-      if (!v.is<const char*>()) return badRequest(req, "mqttBase invalido");
-      const char* s = v.as<const char*>();
-      if (!s || strlen(s) < 1 || strlen(s) > 31) return badRequest(req, "mqttBase fuera de rango");
-      strncpy(c.mqttBase, s, sizeof(c.mqttBase) - 1);
-      c.mqttBase[sizeof(c.mqttBase) - 1] = '\0';
-      mqttTouched = true;
-    } else if (!strcmp(key, "mqttDiscPrefix")) {
-      if (!v.is<const char*>()) return badRequest(req, "mqttDiscPrefix invalido");
-      const char* s = v.as<const char*>();
-      if (!s || strlen(s) < 1 || strlen(s) > 31) return badRequest(req, "mqttDiscPrefix fuera de rango");
-      strncpy(c.mqttDiscPrefix, s, sizeof(c.mqttDiscPrefix) - 1);
-      c.mqttDiscPrefix[sizeof(c.mqttDiscPrefix) - 1] = '\0';
-      mqttTouched = true;
-    } else if (!strcmp(key, "mqttDevName")) {
-      if (!v.is<const char*>()) return badRequest(req, "mqttDevName invalido");
-      const char* s = v.as<const char*>();
-      if (!s || strlen(s) < 1 || strlen(s) > 31) return badRequest(req, "mqttDevName fuera de rango");
-      strncpy(c.mqttDevName, s, sizeof(c.mqttDevName) - 1);
-      c.mqttDevName[sizeof(c.mqttDevName) - 1] = '\0';
-      mqttTouched = true;
-    } else if (!strcmp(key, "authPass")) {
-      if (!v.is<const char*>()) return badRequest(req, "authPass invalido");
-      const char* s = v.as<const char*>();
-      if (!s || strlen(s) < 4 || strlen(s) > 63) return badRequest(req, "authPass fuera de rango");
-      strncpy(c.authPass, s, sizeof(c.authPass) - 1);
-      c.authPass[sizeof(c.authPass) - 1] = '\0';
-    } else {
-      if (!v.is<int>()) return badRequest(req, "valor no entero");
+    // ROI de movimiento: se valida como conjunto.
+    if (strncmp(key, "motionRoi", 9) == 0) {
+      if (!v.is<int>()) return badField(req, key, "se esperaba un entero");
+      int n = v.as<int>();
+      if (!strcmp(key, "motionRoiX")) rx = n;
+      else if (!strcmp(key, "motionRoiY")) ry = n;
+      else if (!strcmp(key, "motionRoiW")) rw = n;
+      else if (!strcmp(key, "motionRoiH")) rh = n;
+      else return badField(req, key, "campo desconocido");
+      roiTouched = true;
+      continue;
+    }
+
+    if (v.is<const char*>()) {
+      if (!cfg::setString(candidate, key, v.as<const char*>()))
+        return badField(req, key, "valor fuera de rango");
+      if (!strcmp(key, "ssid") || !strcmp(key, "pass") || !strcmp(key, "hostname"))
+        reboot = true;
       if (strncmp(key, "mqtt", 4) == 0) mqttTouched = true;
-      if (!cfg::applyVar(key, v.as<int>())) {
-        if (!camera::applyLiveVar(key, v.as<int>())) {
-          return badRequest(req, "variable o valor no valido");
-        }
-      }
+      configTouched = true;
+      continue;
+    }
+
+    if (!v.is<int>()) return badField(req, key, "se esperaba un entero");
+    int n = v.as<int>();
+    if (cfg::applyVar(candidate, key, n)) {
+      if (strncmp(key, "mqtt", 4) == 0) mqttTouched = true;
+      configTouched = true;
+    } else if (!camera::isLiveVar(key)) {
+      return badField(req, key, "variable o valor no valido");
     }
   }
 
-  camera::applyConfig();
-  hub::invalidateSnapshot();
-  led::setIntensity(c.ledIntensity);
-  led::setEnabled(c.ledEnabled);
-  cfg::markDirty();
+  if (roiTouched && !cfg::setRoi(candidate, rx, ry, rw, rh))
+    return badField(req, "motionRoi", "ROI fuera de rango");
+
+  // 2) Publicar la copia validada como una sola operación.
+  if (configTouched) cfg::replace(candidate);
+
+  // 3) Aplicar efectos. Los ajustes "live" del sensor no se persisten.
+  for (JsonPair kv : d.as<JsonObject>()) {
+    const char* key = kv.key().c_str();
+    JsonVariant v = kv.value();
+    if (v.is<int>() && camera::isLiveVar(key)) {
+      camera::applyLiveVar(key, v.as<int>());
+    }
+  }
+
+  if (configTouched) {
+    camera::applyConfig();
+    hub::invalidateSnapshot();
+    led::setIntensity(cfg::get().ledIntensity);
+    led::setEnabled(cfg::get().ledEnabled);
+  }
   if (mqttTouched) mqtt::restart();
 
   JsonDocument r;

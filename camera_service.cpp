@@ -230,30 +230,75 @@ void applyConfig() {
   xSemaphoreGive(gInitMux);
 }
 
+enum LiveVarId : uint8_t {
+  LV_SPECIAL_EFFECT, LV_WB_MODE, LV_AWB, LV_AWB_GAIN, LV_AEC, LV_AEC2,
+  LV_AE_LEVEL, LV_AEC_VALUE, LV_AGC, LV_AGC_GAIN, LV_GAINCEILING,
+  LV_BPC, LV_WPC, LV_RAW_GMA, LV_LENC, LV_DCW, LV_COLORBAR,
+};
+
+struct LiveVarDef {
+  const char* name;
+  LiveVarId   id;
+};
+
+static constexpr LiveVarDef LIVE_VARS[] = {
+  {"special_effect", LV_SPECIAL_EFFECT},
+  {"wb_mode",        LV_WB_MODE},
+  {"awb",            LV_AWB},
+  {"awb_gain",       LV_AWB_GAIN},
+  {"aec",            LV_AEC},
+  {"aec2",           LV_AEC2},
+  {"ae_level",       LV_AE_LEVEL},
+  {"aec_value",      LV_AEC_VALUE},
+  {"agc",            LV_AGC},
+  {"agc_gain",       LV_AGC_GAIN},
+  {"gainceiling",    LV_GAINCEILING},
+  {"bpc",            LV_BPC},
+  {"wpc",            LV_WPC},
+  {"raw_gma",        LV_RAW_GMA},
+  {"lenc",           LV_LENC},
+  {"dcw",            LV_DCW},
+  {"colorbar",       LV_COLORBAR},
+};
+
+static const LiveVarDef* findLiveVar(const char* var) {
+  if (!var) return nullptr;
+  for (const LiveVarDef& d : LIVE_VARS) {
+    if (!strcmp(d.name, var)) return &d;
+  }
+  return nullptr;
+}
+
+bool isLiveVar(const char* var) { return findLiveVar(var) != nullptr; }
+
 bool applyLiveVar(const char* var, int value) {
-  sensor_t* s = sensor();
-  if (!s || !var) return false;
-  if (!gInitMux) return false;
+  const LiveVarDef* def = findLiveVar(var);
+  if (!def || !gReady || !gInitMux) return false;
   if (xSemaphoreTake(gInitMux, pdMS_TO_TICKS(300)) != pdTRUE) return false;
 
+  sensor_t* s = esp_camera_sensor_get();
   bool ok = false;
-  if (!strcmp(var, "special_effect")) ok = s->set_special_effect(s, value) == 0;
-  else if (!strcmp(var, "wb_mode"))   ok = s->set_wb_mode(s, value) == 0;
-  else if (!strcmp(var, "awb"))       ok = s->set_whitebal(s, value) == 0;
-  else if (!strcmp(var, "awb_gain"))  ok = s->set_awb_gain(s, value) == 0;
-  else if (!strcmp(var, "aec"))       ok = s->set_exposure_ctrl(s, value) == 0;
-  else if (!strcmp(var, "aec2"))      ok = s->set_aec2(s, value) == 0;
-  else if (!strcmp(var, "ae_level"))  ok = s->set_ae_level(s, value) == 0;
-  else if (!strcmp(var, "aec_value")) ok = s->set_aec_value(s, value) == 0;
-  else if (!strcmp(var, "agc"))       ok = s->set_gain_ctrl(s, value) == 0;
-  else if (!strcmp(var, "agc_gain"))  ok = s->set_agc_gain(s, value) == 0;
-  else if (!strcmp(var, "gainceiling")) ok = s->set_gainceiling(s, (gainceiling_t)value) == 0;
-  else if (!strcmp(var, "bpc"))       ok = s->set_bpc(s, value) == 0;
-  else if (!strcmp(var, "wpc"))       ok = s->set_wpc(s, value) == 0;
-  else if (!strcmp(var, "raw_gma"))   ok = s->set_raw_gma(s, value) == 0;
-  else if (!strcmp(var, "lenc"))      ok = s->set_lenc(s, value) == 0;
-  else if (!strcmp(var, "dcw"))       ok = s->set_dcw(s, value) == 0;
-  else if (!strcmp(var, "colorbar"))  ok = s->set_colorbar(s, value) == 0;
+  if (s) {
+    switch (def->id) {
+      case LV_SPECIAL_EFFECT: ok = s->set_special_effect(s, value) == 0; break;
+      case LV_WB_MODE:        ok = s->set_wb_mode(s, value) == 0; break;
+      case LV_AWB:            ok = s->set_whitebal(s, value) == 0; break;
+      case LV_AWB_GAIN:       ok = s->set_awb_gain(s, value) == 0; break;
+      case LV_AEC:            ok = s->set_exposure_ctrl(s, value) == 0; break;
+      case LV_AEC2:           ok = s->set_aec2(s, value) == 0; break;
+      case LV_AE_LEVEL:       ok = s->set_ae_level(s, value) == 0; break;
+      case LV_AEC_VALUE:      ok = s->set_aec_value(s, value) == 0; break;
+      case LV_AGC:            ok = s->set_gain_ctrl(s, value) == 0; break;
+      case LV_AGC_GAIN:       ok = s->set_agc_gain(s, value) == 0; break;
+      case LV_GAINCEILING:    ok = s->set_gainceiling(s, (gainceiling_t)value) == 0; break;
+      case LV_BPC:            ok = s->set_bpc(s, value) == 0; break;
+      case LV_WPC:            ok = s->set_wpc(s, value) == 0; break;
+      case LV_RAW_GMA:        ok = s->set_raw_gma(s, value) == 0; break;
+      case LV_LENC:           ok = s->set_lenc(s, value) == 0; break;
+      case LV_DCW:            ok = s->set_dcw(s, value) == 0; break;
+      case LV_COLORBAR:       ok = s->set_colorbar(s, value) == 0; break;
+    }
+  }
 
   xSemaphoreGive(gInitMux);
   return ok;

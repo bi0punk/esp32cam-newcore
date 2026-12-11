@@ -2,6 +2,19 @@
 
 Todas las versiones relevantes de **esp32cam-newcore**.
 
+## [Unreleased]
+
+### Corregido
+
+- Las rutas `/api/v1/reboot` y `/api/v1/factory-reset` no se registraban al
+  superar el límite de handlers (18 rutas frente a 16). La tabla de rutas ahora
+  deriva `max_uri_handlers` y verifica cada alta.
+- `POST /api/v1/config` aplicaba cambios parciales si una clave posterior
+  fallaba. Ahora valida sobre una copia y publica de forma atómica; el error
+  incluye el campo culpable.
+- Rangos de configuración unificados entre valores por defecto, API y consola;
+  documentación de `quality`, `ssid` y `pass` alineada con el código.
+
 ## [2.0.0] — 2026-12-07
 
 Primera versión estable. Reescritura modular del firmware de la AI Thinker ESP32-CAM.

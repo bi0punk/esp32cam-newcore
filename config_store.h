@@ -59,8 +59,15 @@ void      factoryReset();
 const char* versionTag();   // etiqueta de la versión de configuración
 uint16_t    boots();        // contador de arranques
 
-// Aplica un valor con validación. Devuelve false si la variable no existe
-// o el valor está fuera de rango.
+// Validación pura sobre una copia: no tocan la configuración global ni NVS.
+bool setString(Data& d, const char* key, const char* value);
+bool applyVar(Data& d, const char* var, int value);
+bool setRoi(Data& d, int x, int y, int w, int h);  // valida la combinación completa
+
+// Publica una copia ya validada y la marca para persistir.
+void replace(const Data& d);
+
+// Equivalentes sobre la configuración global (consola, MQTT).
 bool applyVar(const char* var, int value);
 bool setRoi(int x, int y, int w, int h);   // valida la combinación completa
 
