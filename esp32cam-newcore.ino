@@ -33,7 +33,7 @@ void setup() {
        cfg::get().framesize, cfg::get().quality);
 
   bool camOk = camera::begin();
-  LOGF("[cam] %s\n", camOk ? "inicializada" : camera::lastError());
+  LOGF("[cam] %s\n", camOk ? "inicializada" : camera::status().error);
 
   hub::begin();
 

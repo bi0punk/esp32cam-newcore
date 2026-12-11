@@ -11,11 +11,25 @@
 
 namespace camera {
 
-static volatile bool gReady = false;
-static char     gError[64] = "no inicializada";
-static volatile int      gFailures = 0;
+static constexpr uint32_t RETRY_MIN_MS = 2000;
+static constexpr uint32_t RETRY_MAX_MS = 60000;
+
+static volatile bool    gReady = false;
+static volatile State   gState = State::Initializing;
+static char             gError[64] = "no inicializada";
+static volatile int     gFailures = 0;
 static volatile uint32_t gFrames = 0;
-static uint32_t gLastCheck = 0;
+static uint32_t         gLastCheck = 0;
+static uint32_t         gGeneration = 0;
+static uint32_t         gNextRetry = 0;
+static uint32_t         gRetryDelay = RETRY_MIN_MS;
+
+static int              gPid = -1;
+static int              gFbCount = 0;
+static bool             gPsram = false;
+static volatile int     gEffectiveFramesize = 10;
+static volatile int     gEffectiveQuality = 14;
+static camera_status_t  gSensor;
 
 // Concurrencia: las capturas en curso se cuentan y la reinicialización
 // espera a que no haya ninguna antes de tocar el driver.
@@ -40,8 +54,19 @@ static inline int activeCaptures() {
   return n;
 }
 
-static void ensureMux() {
-  if (!gInitMux) gInitMux = xSemaphoreCreateMutex();
+static void setError(const char* msg) {
+  strncpy(gError, msg ? msg : "", sizeof(gError) - 1);
+  gError[sizeof(gError) - 1] = '\0';
+}
+
+static void scheduleRetry(State state) {
+  gState = state;
+  gReady = false;
+  gNextRetry = millis() + gRetryDelay;
+  if (gRetryDelay < RETRY_MAX_MS) {
+    gRetryDelay *= 2;
+    if (gRetryDelay > RETRY_MAX_MS) gRetryDelay = RETRY_MAX_MS;
+  }
 }
 
 static camera_config_t buildConfig() {
@@ -84,21 +109,28 @@ static camera_config_t buildConfig() {
   return config;
 }
 
-static void applySensorSettings() {
+static bool applySensorSettings() {
   sensor_t* s = esp_camera_sensor_get();
-  if (!s) return;
+  if (!s) return false;
   cfg::Data& c = cfg::get();
 
-  s->set_framesize(s, (framesize_t)c.framesize);
-  s->set_quality(s, c.quality);
-  s->set_brightness(s, c.brightness);
-  s->set_contrast(s, c.contrast);
-  s->set_saturation(s, c.saturation);
-  s->set_hmirror(s, c.hmirror ? 1 : 0);
-  s->set_vflip(s, c.vflip ? 1 : 0);
+  bool ok = true;
+  if (s->set_framesize(s, (framesize_t)c.framesize) != 0) ok = false;
+  if (s->set_quality(s, c.quality) != 0) ok = false;
+  if (s->set_brightness(s, c.brightness) != 0) ok = false;
+  if (s->set_contrast(s, c.contrast) != 0) ok = false;
+  if (s->set_saturation(s, c.saturation) != 0) ok = false;
+  if (s->set_hmirror(s, c.hmirror ? 1 : 0) != 0) ok = false;
+  if (s->set_vflip(s, c.vflip ? 1 : 0) != 0) ok = false;
+
+  if (ok) {
+    gEffectiveFramesize = c.framesize;
+    gEffectiveQuality   = c.quality;
+  }
+  return ok;
 }
 
-// captura de prueba sin tocar gReady (se usa durante la inicialización)
+// Captura de prueba sin tocar gReady (se usa durante la inicialización).
 static bool probe() {
   incActive();
   camera_fb_t* fb = esp_camera_fb_get();
@@ -135,50 +167,80 @@ static bool beginInternal() {
     if (err != ESP_OK) {
       snprintf(gError, sizeof(gError), "init 0x%x", err);
       LOGF("[cam] init falló: %s", gError);
+      esp_camera_deinit();
+      scheduleRetry(State::Degraded);
       return false;
     }
     if (!probe()) {
-      snprintf(gError, sizeof(gError), "sin captura tras reinit");
+      setError("sin captura tras reinit");
       LOGF("[cam] %s", gError);
+      esp_camera_deinit();
+      scheduleRetry(State::Degraded);
       return false;
     }
   }
 
-  applySensorSettings();
+  bool settingsOk = applySensorSettings();
+  if (settingsOk) gError[0] = '\0';
+  else setError("ajuste de sensor rechazado");
 
   sensor_t* s = esp_camera_sensor_get();
-  if (s) {
-    LOGF("[cam] OK PID=0x%02x PSRAM=%u KB fb=%d",
-         s->id.PID, ESP.getPsramSize() / 1024, config.fb_count);
-  }
-
-  gReady = true;
+  if (s) gSensor = s->status;
+  gPid     = s ? (int)s->id.PID : -1;
+  gFbCount = config.fb_count;
+  gPsram   = psramFound();
   gFailures = 0;
-  gError[0] = '\0';
   gLastCheck = millis();
+  gGeneration++;
+  gRetryDelay = RETRY_MIN_MS;
+  gNextRetry = 0;
+  gState = State::Ready;
+  gReady = true;
+
+  LOGF("[cam] OK PID=0x%02x PSRAM=%u KB fb=%d gen=%lu%s",
+       gPid, ESP.getPsramSize() / 1024, config.fb_count,
+       (unsigned long)gGeneration, settingsOk ? "" : " (ajustes parciales)");
   return true;
 }
 
 bool begin() {
-  ensureMux();
-  if (xSemaphoreTake(gInitMux, pdMS_TO_TICKS(5000)) != pdTRUE) return false;
+  if (!gInitMux) gInitMux = xSemaphoreCreateMutex();
+  if (!gInitMux) {
+    setError("sin mutex de inicialización");
+    scheduleRetry(State::Degraded);
+    return false;
+  }
+  if (xSemaphoreTake(gInitMux, pdMS_TO_TICKS(5000)) != pdTRUE) {
+    setError("timeout del mutex de inicialización");
+    return false;
+  }
+
+  gState = State::Initializing;
+  gReady = false;
+  gRetryDelay = RETRY_MIN_MS;
   bool ok = beginInternal();
   xSemaphoreGive(gInitMux);
   return ok;
 }
 
 static bool reinit() {
-  ensureMux();
-  if (xSemaphoreTake(gInitMux, pdMS_TO_TICKS(1000)) != pdTRUE) return false;
+  if (!gInitMux) return false;
+  if (xSemaphoreTake(gInitMux, pdMS_TO_TICKS(2000)) != pdTRUE) return false;
 
+  bool wasReady = gReady;
+  gState = State::Recovering;
   gReady = false;
+
   uint32_t t0 = millis();
-  while (activeCaptures() > 0 && millis() - t0 < 2000) {
+  while (activeCaptures() > 0 && millis() - t0 < 3000) {
     delay(10);
   }
   if (activeCaptures() > 0) {
-    LOGF("[cam] reinit abortado: %d capturas activas", activeCaptures());
-    gReady = true;
+    snprintf(gError, sizeof(gError), "reinit abortado: %d capturas activas", activeCaptures());
+    LOGF("[cam] %s", gError);
+    gState = wasReady ? State::Ready : State::Degraded;
+    gReady = wasReady;
+    if (!wasReady) scheduleRetry(State::Degraded);
     xSemaphoreGive(gInitMux);
     return false;
   }
@@ -191,10 +253,41 @@ static bool reinit() {
 }
 
 bool ready() { return gReady; }
-sensor_t* sensor() { return gReady ? esp_camera_sensor_get() : nullptr; }
-int failures() { return gFailures; }
-uint32_t totalFrames() { return gFrames; }
-const char* lastError() { return gError; }
+
+bool testCapture() {
+  if (!gReady) return false;
+  return probe();
+}
+
+const char* stateName(State s) {
+  switch (s) {
+    case State::Initializing: return "initializing";
+    case State::Ready:        return "ready";
+    case State::Recovering:   return "recovering";
+    case State::Degraded:     return "degraded";
+  }
+  return "unknown";
+}
+
+Status status() {
+  Status s;
+  memset(&s, 0, sizeof(s));
+  s.state   = gState;
+  s.ready   = gReady;
+  s.psram   = gPsram;
+  s.pid     = gPid;
+  s.failures = gFailures;
+  s.frames  = gFrames;
+  s.generation = gGeneration;
+  uint32_t now = millis();
+  s.nextRetryInMs = (gNextRetry && (int32_t)(gNextRetry - now) > 0) ? (gNextRetry - now) : 0;
+  s.fbCount = gFbCount;
+  s.framesize = gEffectiveFramesize;
+  s.quality = gEffectiveQuality;
+  s.sensor = gSensor;
+  strncpy(s.error, gError, sizeof(s.error) - 1);
+  return s;
+}
 
 camera_fb_t* acquire() {
   incActive();
@@ -206,6 +299,12 @@ camera_fb_t* acquire() {
   if (!fb) {
     gFailures++;
     decActive();
+    if (gFailures >= 3 && gState == State::Ready) {
+      setError("capturas fallidas consecutivas");
+      gState = State::Degraded;
+      gReady = false;
+      gNextRetry = millis();
+    }
     return nullptr;
   }
   gFailures = 0;
@@ -218,16 +317,22 @@ void release(camera_fb_t* fb) {
   decActive();
 }
 
-bool testCapture() {
-  if (!gReady) return false;
-  return probe();
-}
-
-void applyConfig() {
-  if (!gReady || !gInitMux) return;
-  if (xSemaphoreTake(gInitMux, pdMS_TO_TICKS(300)) != pdTRUE) return;
-  if (gReady) applySensorSettings();
+bool applyConfig() {
+  if (!gReady || !gInitMux) return false;
+  if (xSemaphoreTake(gInitMux, pdMS_TO_TICKS(500)) != pdTRUE) return false;
+  bool ok = false;
+  if (gReady) {
+    ok = applySensorSettings();
+    if (!ok) {
+      setError("aplicación de ajustes de sensor falló");
+      gFailures++;
+    } else {
+      sensor_t* s = esp_camera_sensor_get();
+      if (s) gSensor = s->status;
+    }
+  }
   xSemaphoreGive(gInitMux);
+  return ok;
 }
 
 enum LiveVarId : uint8_t {
@@ -298,6 +403,7 @@ bool applyLiveVar(const char* var, int value) {
       case LV_DCW:            ok = s->set_dcw(s, value) == 0; break;
       case LV_COLORBAR:       ok = s->set_colorbar(s, value) == 0; break;
     }
+    if (ok) gSensor = s->status;
   }
 
   xSemaphoreGive(gInitMux);
@@ -305,6 +411,13 @@ bool applyLiveVar(const char* var, int value) {
 }
 
 void loop() {
+  if (gState == State::Degraded) {
+    if (gNextRetry && (int32_t)(millis() - gNextRetry) >= 0) {
+      LOGL("[cam] reintentando inicialización");
+      reinit();
+    }
+    return;
+  }
   if (!gReady) return;
 
   // Con streams activos, el productor del hub ya está capturando:

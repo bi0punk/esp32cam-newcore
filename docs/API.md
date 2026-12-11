@@ -27,7 +27,7 @@ Códigos: `200` OK · `400` parámetro inválido · `401` no autorizado · `500`
 |---|---|---|
 | GET | `/api/v1/status` | sistema + cámara + hub + motion + mqtt + config |
 | GET | `/status` | compatibilidad con la UI antigua (plano) |
-| GET | `/healthz` | público: `{"status","uptime","camera"}` |
+| GET | `/healthz` | público: `{"status","uptime","camera","camera_state","next_retry_ms"}` |
 | GET | `/api/v1/metrics` | Prometheus (`text/plain; version=0.0.4`) |
 | GET | `/api/v1/logs?lines=N` | últimas líneas del ring (máx. 60) |
 | GET | `/api/v1/events` | últimos 10 eventos de movimiento |
@@ -121,6 +121,25 @@ y decidir entre migrar manualmente o ejecutar `reset si`.
 | `mqttDevName` | string | 1–31 |
 | `mqttSnapInterval` | int | 0–3600 s |
 | `otaArduino` | 0/1 | experimental |
+
+## Estado de cámara
+
+`GET /api/v1/status` incluye un objeto `camera` con el estado publicado por el
+propietario del driver:
+
+| Campo | Significado |
+|---|---|
+| `ready` | captura operativa en este momento |
+| `state` | `initializing`, `ready`, `recovering` o `degraded` |
+| `pid` | PID del sensor (`-1` si no se pudo leer) |
+| `generation` | se incrementa en cada inicialización correcta |
+| `next_retry_ms` | tiempo restante hasta el próximo reintento (0 = ninguno) |
+| `psram`, `fb_count` | capacidades reales usadas por el driver |
+| `framesize_effective`, `quality_effective` | ajustes que el sensor aceptó |
+| `frames`, `failures`, `error` | contadores y último diagnóstico |
+
+Los ajustes solicitados siguen en `config`; los efectivos permiten detectar una
+aplicación degradada. No se expone ningún puntero al driver.
 
 ## Acciones
 

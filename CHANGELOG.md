@@ -2,6 +2,16 @@
 
 Todas las versiones relevantes de **esp32cam-newcore**.
 
+## [Unreleased]
+
+### Añadido
+
+- Estado explícito del driver de cámara (`initializing`, `ready`, `recovering`,
+  `degraded`), generación, reintento con backoff y diagnóstico por valor
+  (`camera::Status`). La API publica estado, PID, PSRAM, fb_count y ajustes
+  efectivos sin exponer punteros al sensor.
+- El estado de salud se publica en `/healthz`, `/api/v1/status` y métricas.
+
 ## [2.0.1] — 2026-12-11
 
 ### Añadido
