@@ -610,6 +610,7 @@ void requestSnapshot() {
 bool connected() { return gConnected; }
 bool enabled() { return cfg::get().mqttEnabled; }
 const char* lastError() { return gError; }
+const char* clientId() { return gClientId; }
 
 Stats stats() {
   Stats s;

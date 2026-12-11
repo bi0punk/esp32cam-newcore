@@ -205,7 +205,9 @@ una tarea asíncrona: el API sigue respondiendo y el progreso aparece en
 
 ## MQTT
 
-Topics por defecto (`mqttBase = esp32cam`):
+Topics según `mqttBase`. Un equipo nuevo usa una base única
+(`esp32cam-XXXXXX`); los equipos migrados conservan su base anterior
+(habitualmente `esp32cam`). `status.mqtt` publica `base` y `client_id`.
 
 | Topic | Payload |
 |---|---|

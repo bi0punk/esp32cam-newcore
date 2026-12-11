@@ -9,6 +9,7 @@ void restart();          // fuerza reconexión con la configuración actual
 bool connected();
 bool enabled();
 const char* lastError();
+const char* clientId();
 void publishState();
 void publishSnapshot();
 void requestEvent(uint8_t ratio);   // publica evento de movimiento (desde otra tarea)
