@@ -8,6 +8,10 @@ El **portal de rescate** (`ESP32CAM-XXXX`) usa el puerto 80: el API se detiene
 antes de levantarlo y se reactiva al volver a STA. El portal se cierra solo tras
 10 minutos sin conexión y reintenta la red guardada.
 
+Cambiar `authUser`/`authPass` invalida todas las sesiones y cierra sus streams.
+`POST /api/v1/logout` invalida la sesión actual; los streams asociados se
+cierran en ≤2 s. Basic no crea sesión y sigue disponible para scripts.
+
 ```bash
 # Login (guarda la cookie en cookies.txt)
 curl -c cookies.txt -H 'Content-Type: application/json' \

@@ -5,6 +5,8 @@ set -uo pipefail
 
 IP="${1:-${CAM_IP:-192.168.1.15}}"
 AUTH="${AUTH:-admin:esp32cam}"
+AUTH_USER="${AUTH%%:*}"
+AUTH_PASS="${AUTH#*:}"
 BASE="http://$IP"
 
 TMP="$(mktemp -d)"
@@ -67,6 +69,45 @@ if grep -qi '^Content-Security-Policy:' "$TMP/ui.hdr" && grep -q '<!doctype html
   ok "UI con CSP"
 else
   bad "UI con CSP"
+fi
+
+LOGIN_JSON="$(python3 -c 'import json,sys; print(json.dumps({"user":sys.argv[1],"pass":sys.argv[2]}))' "$AUTH_USER" "$AUTH_PASS")"
+C="$(http "$TMP/login.json" -c "$TMP/cookies.txt" -H 'Content-Type: application/json' \
+  -d "$LOGIN_JSON" "$BASE/api/v1/login")"
+check_code "login" 200 "$C"
+SID="$(awk '$6 == "sid" {print $7}' "$TMP/cookies.txt" 2>/dev/null | tail -n1)"
+if [ -n "$SID" ]; then ok "cookie emitida"; else bad "cookie emitida"; fi
+
+C="$(http "$TMP/session.json" -b "$TMP/cookies.txt" "$BASE/api/v1/status")"
+check_code "status con cookie" 200 "$C"
+
+C="$(http "$TMP/logout.json" -b "$TMP/cookies.txt" -c "$TMP/cookies.txt" \
+  -X POST "$BASE/api/v1/logout")"
+check_code "logout" 200 "$C"
+
+C="$(http "$TMP/revoked.json" -H "Cookie: sid=$SID" "$BASE/api/v1/status")"
+check_code "cookie revocada" 401 "$C"
+
+# Una sesión revocada debe cerrar también su stream.
+C="$(http "$TMP/login2.json" -c "$TMP/cookies2.txt" -H 'Content-Type: application/json' \
+  -d "$LOGIN_JSON" "$BASE/api/v1/login")"
+if [ "$C" = 200 ]; then
+  START_MS="$(date +%s%3N)"
+  curl -sS -m 6 -b "$TMP/cookies2.txt" -o "$TMP/revoke.mjpg" "$BASE:81/stream" 2>/dev/null &
+  STREAM_PID=$!
+  sleep 2
+  http "$TMP/logout2.json" -b "$TMP/cookies2.txt" -c "$TMP/cookies2.txt" \
+    -X POST "$BASE/api/v1/logout" >/dev/null
+  wait "$STREAM_PID" 2>/dev/null || true
+  END_MS="$(date +%s%3N)"
+  ELAPSED=$((END_MS - START_MS))
+  if [ -s "$TMP/revoke.mjpg" ] && [ "$ELAPSED" -lt 5000 ]; then
+    ok "stream cerrado al revocar sesión ($ELAPSED ms)"
+  else
+    bad "stream cerrado al revocar sesión ($ELAPSED ms)"
+  fi
+else
+  bad "login para prueba de revocación"
 fi
 
 C="$(http "$TMP/legacy.json" -u "$AUTH" "$BASE/status")"

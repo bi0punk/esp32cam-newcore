@@ -3,6 +3,7 @@
 #include "config_store.h"
 #include "camera_service.h"
 #include "net_wifi.h"
+#include "http_server.h"
 #include "led.h"
 #include <Arduino.h>
 #include <cstring>
@@ -88,7 +89,8 @@ static void process(char* line) {
     strncpy(cfg::get().authPass, argv[2], sizeof(cfg::get().authPass) - 1);
     cfg::get().authPass[sizeof(cfg::get().authPass) - 1] = '\0';
     cfg::save();
-    LOGL("credenciales HTTP actualizadas");
+    httpd::invalidateSessions();
+    LOGL("credenciales HTTP actualizadas; sesiones cerradas");
   } else if (!strcmp(cmd, "reboot")) {
     LOGL("reiniciando...");
     delay(200);
