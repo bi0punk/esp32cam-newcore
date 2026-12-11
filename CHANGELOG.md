@@ -23,6 +23,10 @@ Todas las versiones relevantes de **esp32cam-newcore**.
   buffer, evita reutilizar un slot en cierre y descarta frames obsoletos tras un
   cambio de resolución. Métricas `delivered`/`drops` y FPS que vuelve a cero al
   vencer la ventana.
+- Frescura por frame: snapshots, MQTT y movimiento solo reutilizan frames del
+  hub con edad ≤1,5 s; si no, capturan del driver. `/api/v1/snapshot` responde
+  `503` con estado y `Retry-After` si la cámara no está disponible. El stream
+  cierra la sesión tras 10 s sin frames.
 
 ## [2.0.1] — 2026-12-11
 

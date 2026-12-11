@@ -145,10 +145,16 @@ aplicación degradada. No se expone ningún puntero al driver.
 
 ## FrameHub
 
-`GET /api/v1/status` incluye `hub` con `fps`, `published`, `delivered`, `drops`,
-`clients` y `target`. `delivered` cuenta frames entregados a clientes (puede
-superar `published` con varios clientes). `GET /stream` admite hasta 3 clientes
-simultáneos; el cuarto recibe `503` con JSON.
+`GET /api/v1/status` incluye `hub` con `fps`, `published`, `delivered`,
+`drops`, `age_ms`, `clients` y `target`. `delivered` cuenta frames entregados a
+clientes (puede superar `published` con varios clientes); `age_ms` es la edad
+del frame retenido para snapshot.
+
+- `GET /stream` admite hasta 3 clientes simultáneos; el cuarto recibe `503`.
+  Una sesión sin frames durante 10 s se cierra.
+- `GET /api/v1/snapshot` y `/capture` reutilizan el frame del hub solo si tiene
+  ≤1,5 s; en caso contrario capturan directamente. Si la cámara está degradada,
+  responden `503` con `state`, `next_retry_ms` y `Retry-After: 2`.
 
 ## Acciones
 

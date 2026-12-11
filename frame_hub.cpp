@@ -280,15 +280,22 @@ void release(int id) {
   if (g[id].lock) xSemaphoreGive(g[id].lock);
 }
 
-bool takeLatest(uint32_t timeoutMs) {
+bool takeLatest(uint32_t timeoutMs, uint32_t maxAgeMs) {
   Slot& s = g[SNAPSHOT_ID];
   if (!s.lock) return false;
   if (xSemaphoreTake(s.lock, pdMS_TO_TICKS(timeoutMs)) != pdTRUE) return false;
-  if (s.seq == 0 || s.len == 0) {
+  bool stale = maxAgeMs && (!s.captured || (millis() - s.captured) > maxAgeMs);
+  if (s.seq == 0 || s.len == 0 || stale) {
     xSemaphoreGive(s.lock);
     return false;
   }
   return true;
+}
+
+uint32_t ageMs(int id) {
+  if (id < 0 || id > MAX_CLIENTS) return 0xFFFFFFFFu;
+  uint32_t captured = g[id].captured;
+  return captured ? (millis() - captured) : 0xFFFFFFFFu;
 }
 
 void invalidateSnapshot() {
@@ -353,6 +360,7 @@ Stats stats() {
   st.published = gPublished;
   st.delivered = gDelivered;
   st.drops     = gDropsTotal;
+  st.snapshotAgeMs = ageMs(SNAPSHOT_ID);
   st.clients   = (uint16_t)activeClients();
   st.fps       = (gLastPublish && millis() - gLastPublish > 2000) ? 0 : gFps;
   return st;
