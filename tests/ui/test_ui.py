@@ -91,7 +91,7 @@ def load(page):
     page.goto(BASE, wait_until="domcontentloaded")
     page.wait_for_function(
         "() => document.querySelector('#brandSub') && "
-        "document.querySelector('#brandSub').textContent.includes('2.0.0')",
+        f"document.querySelector('#brandSub').textContent.includes('{STATUS['fw']}')",
         timeout=8000,
     )
 
