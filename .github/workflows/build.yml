@@ -40,10 +40,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Instalar arduino-cli
-        uses: arduino/setup-arduino-cli@v1
-        with:
-          version: "1.6.0"
+      - name: Instalar arduino-cli 1.6.0
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh \
+            | BINDIR="$HOME/.local/bin" sh -s 1.6.0
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/arduino-cli" version
 
       - name: Cache del core y librerías
         uses: actions/cache@v4
