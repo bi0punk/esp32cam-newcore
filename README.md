@@ -268,6 +268,18 @@ esptool --port /dev/ttyUSB0 --baud 115200 \
 
 > A 460800 el enlace CH340 de esta placa falla de forma intermitente: usar **115200**.
 
+## Resistencia
+
+Para validar 24 h o 72 h con carga de stream, snapshots, LED y cortes de red:
+
+```bash
+CAM_IP=<ip> AUTH='usuario:clave' \
+  python3 tools/resistance.py --hours 24 --interval 10 --streams 1 \
+    --led-every 600 --snapshot-every 60 --out resistance/24h
+```
+
+Criterios, logs y comandos de corte: [docs/RESISTANCE.md](docs/RESISTANCE.md).
+
 ## Estructura
 
 ```
@@ -283,7 +295,7 @@ http_server.*       API/UI (:80), stream (:81), auth, validación
 led.*               LED flash con refcount y seguridad
 console.*           consola serie de recuperación
 web/index.html      UI (se embebe en ui_index.h con tools/gen_ui.py)
-tools/              toolchain fijado, build reproducible y manifiesto
+tools/              toolchain, build, manifiesto y resistencia 24/72 h
 tests/              tests host de validación/registro y DOM (Playwright)
 ```
 
