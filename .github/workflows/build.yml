@@ -14,8 +14,11 @@ jobs:
       - name: Compilar y ejecutar tests de validacion
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -O2 \
-            -o /tmp/test_config tests/test_config_validate.cpp config_validate.cpp
-          /tmp/test_config
+            -o /tmp/test_config_validate tests/test_config_validate.cpp config_validate.cpp
+          g++ -std=c++17 -Wall -Wextra -Werror -O2 \
+            -o /tmp/test_config_record tests/test_config_record.cpp config_record.cpp
+          /tmp/test_config_validate
+          /tmp/test_config_record
 
   firmware:
     runs-on: ubuntu-latest

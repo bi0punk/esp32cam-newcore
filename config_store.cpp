@@ -1,17 +1,26 @@
 #include "config_store.h"
+#include "config_record.h"
 #include "app_config.h"
 #include <Preferences.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <cstring>
+#include "log.h"
 
 namespace cfg {
 
-static constexpr uint16_t CONFIG_VERSION = 1;
+static constexpr uint16_t LEGACY_VERSION = 1;
+static constexpr const char* NVS_NS      = "cam";
 
 static Data   g;
 static Preferences prefs;
 static bool   gDirty = false;
 static uint32_t gDirtySince = 0;
 static uint16_t gBoots = 0;
+static uint32_t gRevision = 0;
+static int      gActiveSlot = -1;      // 0 = cfgA, 1 = cfgB, -1 = sin registro
+static SemaphoreHandle_t gMux = nullptr;
+static bool     gStorageOk = true;
 
 static char* copyStr(char* dst, size_t dstLen, const String& src) {
   strncpy(dst, src.c_str(), dstLen - 1);
@@ -55,129 +64,201 @@ static void defaults() {
   g.motionRoiX = 0; g.motionRoiY = 0; g.motionRoiW = 100; g.motionRoiH = 100;
 }
 
-static void clampValues() {
-  if (g.framesize > FRAMESIZE_MAX) g.framesize = 10;
-  if (g.quality   > QUALITY_MAX)   g.quality   = 14;
-  if (g.fps < FPS_MIN || g.fps > FPS_MAX) g.fps = 15;
-  if (g.brightness < -2) g.brightness = -2;
-  if (g.brightness >  2) g.brightness =  2;
-  if (g.contrast   < -2) g.contrast   = -2;
-  if (g.contrast   >  2) g.contrast   =  2;
-  if (g.saturation < -2) g.saturation = -2;
-  if (g.saturation >  2) g.saturation =  2;
-  if (g.hostname[0] == '\0') copyStr(g.hostname, sizeof(g.hostname), DEF_HOSTNAME);
-  if (g.ssid[0]     == '\0') copyStr(g.ssid,     sizeof(g.ssid),     DEF_WIFI_SSID);
-  if (g.authUser[0] == '\0') copyStr(g.authUser, sizeof(g.authUser), DEF_AUTH_USER);
-  if (g.apPass[0]   == '\0') copyStr(g.apPass,   sizeof(g.apPass),   DEF_AP_PASS);
-  if (g.mqttHost[0] == '\0') copyStr(g.mqttHost, sizeof(g.mqttHost), "192.168.1.33");
-  if (g.mqttBase[0] == '\0') copyStr(g.mqttBase, sizeof(g.mqttBase), "esp32cam");
-  if (g.mqttDiscPrefix[0] == '\0') copyStr(g.mqttDiscPrefix, sizeof(g.mqttDiscPrefix), "homeassistant");
-  if (g.mqttDevName[0] == '\0') copyStr(g.mqttDevName, sizeof(g.mqttDevName), "ESP32-CAM");
-  if (g.mqttPort == 0) g.mqttPort = 1883;
-  if (g.motionSensitivity < MOTION_SENS_MIN || g.motionSensitivity > MOTION_SENS_MAX)
-    g.motionSensitivity = 60;
-  if (g.motionCooldown < MOTION_COOL_MIN || g.motionCooldown > MOTION_COOL_MAX)
-    g.motionCooldown = 10;
-  if (g.motionRoiW < 5 || g.motionRoiW > 100) g.motionRoiW = 100;
-  if (g.motionRoiH < 5 || g.motionRoiH > 100) g.motionRoiH = 100;
-  if (g.motionRoiX > 100 - g.motionRoiW) g.motionRoiX = 100 - g.motionRoiW;
-  if (g.motionRoiY > 100 - g.motionRoiH) g.motionRoiY = 100 - g.motionRoiH;
+static void clampValues(Data& d) {
+  if (d.framesize > FRAMESIZE_MAX) d.framesize = 10;
+  if (d.quality   > QUALITY_MAX)   d.quality   = 14;
+  if (d.fps < FPS_MIN || d.fps > FPS_MAX) d.fps = 15;
+  if (d.brightness < -2) d.brightness = -2;
+  if (d.brightness >  2) d.brightness =  2;
+  if (d.contrast   < -2) d.contrast   = -2;
+  if (d.contrast   >  2) d.contrast   =  2;
+  if (d.saturation < -2) d.saturation = -2;
+  if (d.saturation >  2) d.saturation =  2;
+  if (d.hostname[0] == '\0') copyStr(d.hostname, sizeof(d.hostname), DEF_HOSTNAME);
+  if (d.ssid[0]     == '\0') copyStr(d.ssid,     sizeof(d.ssid),     DEF_WIFI_SSID);
+  if (d.authUser[0] == '\0') copyStr(d.authUser, sizeof(d.authUser), DEF_AUTH_USER);
+  if (d.apPass[0]   == '\0') copyStr(d.apPass,   sizeof(d.apPass),   DEF_AP_PASS);
+  if (d.mqttHost[0] == '\0') copyStr(d.mqttHost, sizeof(d.mqttHost), "192.168.1.33");
+  if (d.mqttBase[0] == '\0') copyStr(d.mqttBase, sizeof(d.mqttBase), "esp32cam");
+  if (d.mqttDiscPrefix[0] == '\0') copyStr(d.mqttDiscPrefix, sizeof(d.mqttDiscPrefix), "homeassistant");
+  if (d.mqttDevName[0] == '\0') copyStr(d.mqttDevName, sizeof(d.mqttDevName), "ESP32-CAM");
+  if (d.mqttPort == 0) d.mqttPort = 1883;
+  if (d.motionSensitivity < MOTION_SENS_MIN || d.motionSensitivity > MOTION_SENS_MAX)
+    d.motionSensitivity = 60;
+  if (d.motionCooldown < MOTION_COOL_MIN || d.motionCooldown > MOTION_COOL_MAX)
+    d.motionCooldown = 10;
+  if (d.motionRoiW < 5 || d.motionRoiW > 100) d.motionRoiW = 100;
+  if (d.motionRoiH < 5 || d.motionRoiH > 100) d.motionRoiH = 100;
+  if (d.motionRoiX > 100 - d.motionRoiW) d.motionRoiX = 100 - d.motionRoiW;
+  if (d.motionRoiY > 100 - d.motionRoiH) d.motionRoiY = 100 - d.motionRoiH;
+}
+
+static void lock() {
+  if (!gMux) gMux = xSemaphoreCreateMutex();
+  if (gMux) xSemaphoreTake(gMux, portMAX_DELAY);
+}
+
+static void unlock() {
+  if (gMux) xSemaphoreGive(gMux);
+}
+
+static bool loadSlot(const char* key, Data& out, uint32_t& revision) {
+  size_t len = prefs.getBytesLength(key);
+  if (len != RECORD_MAX_SIZE) return false;
+
+  uint8_t buf[RECORD_MAX_SIZE];
+  size_t got = prefs.getBytes(key, buf, sizeof(buf));
+  if (got != len) return false;
+  return decodeRecord(buf, got, out, revision);
+}
+
+// Lee el esquema v1 de claves individuales. No escribe nada.
+static bool readLegacy(Data& d, bool& found) {
+  uint16_t v = prefs.getUShort("cfgv", 0);
+  if (v == 0) {
+    found = false;
+    return true;
+  }
+  if (v != LEGACY_VERSION) {
+    LOGF("[cfg] esquema legacy desconocido: %u", (unsigned)v);
+    found = false;
+    return false;
+  }
+
+  copyStr(d.ssid,     sizeof(d.ssid),     prefs.getString("ssid", DEF_WIFI_SSID));
+  copyStr(d.pass,     sizeof(d.pass),     prefs.getString("pass", DEF_WIFI_PASS));
+  copyStr(d.hostname, sizeof(d.hostname), prefs.getString("host", DEF_HOSTNAME));
+  copyStr(d.apPass,   sizeof(d.apPass),   prefs.getString("appass", DEF_AP_PASS));
+  copyStr(d.authUser, sizeof(d.authUser), prefs.getString("auser", DEF_AUTH_USER));
+  copyStr(d.authPass, sizeof(d.authPass), prefs.getString("apass", DEF_AUTH_PASS));
+
+  d.framesize    = prefs.getUChar("fs", 10);
+  d.quality      = prefs.getUChar("q", 14);
+  d.fps          = prefs.getUChar("fps", 15);
+  d.brightness   = prefs.getChar("br", 0);
+  d.contrast     = prefs.getChar("co", 0);
+  d.saturation   = prefs.getChar("sa", 0);
+  d.hmirror      = prefs.getBool("hm", false);
+  d.vflip        = prefs.getBool("vf", false);
+  d.ledEnabled   = prefs.getBool("led", false);
+  d.ledIntensity = prefs.getUChar("ledi", 0);
+  d.otaArduino   = prefs.getBool("otaa", false);
+  d.mqttEnabled  = prefs.getBool("mqen", false);
+  copyStr(d.mqttHost, sizeof(d.mqttHost), prefs.getString("mqhost", "192.168.1.33"));
+  d.mqttPort     = prefs.getUShort("mqport", 1883);
+  copyStr(d.mqttUser, sizeof(d.mqttUser), prefs.getString("mquser", ""));
+  copyStr(d.mqttPass, sizeof(d.mqttPass), prefs.getString("mqpass", ""));
+  copyStr(d.mqttBase, sizeof(d.mqttBase), prefs.getString("mqbase", "esp32cam"));
+  d.mqttDisc     = prefs.getBool("mqdisc", true);
+  copyStr(d.mqttDiscPrefix, sizeof(d.mqttDiscPrefix), prefs.getString("mqpref", "homeassistant"));
+  copyStr(d.mqttDevName, sizeof(d.mqttDevName), prefs.getString("mqname", "ESP32-CAM"));
+  d.mqttSnapInterval = prefs.getUShort("mqsnap", 0);
+  d.motionEnabled    = prefs.getBool("moen", false);
+  d.motionSensitivity = prefs.getUChar("mosens", 60);
+  d.motionCooldown   = prefs.getUShort("mocool", 10);
+  d.motionRoiX = prefs.getUChar("mox", 0);
+  d.motionRoiY = prefs.getUChar("moy", 0);
+  d.motionRoiW = prefs.getUChar("mow", 100);
+  d.motionRoiH = prefs.getUChar("moh", 100);
+
+  found = true;
+  return true;
+}
+
+// Escribe en la ranura inactiva, verifica y recién entonces la activa.
+static bool saveLocked() {
+  const uint32_t nextRev = gRevision + 1;
+  const int slot = (gActiveSlot == 0) ? 1 : 0;
+  const char* key = (slot == 0) ? "cfgA" : "cfgB";
+
+  uint8_t buf[RECORD_MAX_SIZE];
+  size_t len = encodeRecord(g, nextRev, buf, sizeof(buf));
+  if (len == 0) {
+    gStorageOk = false;
+    return false;
+  }
+
+  size_t written = prefs.putBytes(key, buf, len);
+  if (written != len) {
+    LOGF("[cfg] escritura NVS fallo (%u/%u)", (unsigned)written, (unsigned)len);
+    gStorageOk = false;
+    return false;
+  }
+
+  Data check;
+  uint32_t rev = 0;
+  if (!loadSlot(key, check, rev) || rev != nextRev ||
+      memcmp(&check, &g, sizeof(Data)) != 0) {
+    LOGL("[cfg] verificacion de escritura fallo");
+    prefs.remove(key);
+    gStorageOk = false;
+    return false;
+  }
+
+  gRevision   = nextRev;
+  gActiveSlot = slot;
+  gDirty      = false;
+  gStorageOk  = true;
+  return true;
 }
 
 void begin() {
-  prefs.begin("cam", false);
+  if (!prefs.begin(NVS_NS, false)) {
+    LOGL("[cfg] no se pudo abrir la NVS");
+    gStorageOk = false;
+  }
+  lock();
 
   gBoots = prefs.getUShort("boots", 0) + 1;
   if (gBoots == 0) gBoots = 1;
-  prefs.putUShort("boots", gBoots);
+  if (prefs.putUShort("boots", gBoots) != sizeof(uint16_t)) {
+    LOGL("[cfg] no se pudo guardar el contador de arranques");
+    gStorageOk = false;
+  }
 
-  uint16_t v = prefs.getUShort("cfgv", 0);
+  Data a, b;
+  uint32_t ra = 0, rb = 0;
+  bool oka = loadSlot("cfgA", a, ra);
+  bool okb = loadSlot("cfgB", b, rb);
 
-  if (v != CONFIG_VERSION) {
-    defaults();
-    save();
+  if (oka || okb) {
+    if (oka && (!okb || ra >= rb)) {
+      g = a; gRevision = ra; gActiveSlot = 0;
+    } else {
+      g = b; gRevision = rb; gActiveSlot = 1;
+    }
+    clampValues(g);
+    LOGF("[cfg] registro rev %u (%c)\n", (unsigned)gRevision, gActiveSlot == 0 ? 'A' : 'B');
+    unlock();
     return;
   }
 
-  copyStr(g.ssid,     sizeof(g.ssid),     prefs.getString("ssid", DEF_WIFI_SSID));
-  copyStr(g.pass,     sizeof(g.pass),     prefs.getString("pass", DEF_WIFI_PASS));
-  copyStr(g.hostname, sizeof(g.hostname), prefs.getString("host", DEF_HOSTNAME));
-  copyStr(g.apPass,   sizeof(g.apPass),   prefs.getString("appass", DEF_AP_PASS));
-  copyStr(g.authUser, sizeof(g.authUser), prefs.getString("auser", DEF_AUTH_USER));
-  copyStr(g.authPass, sizeof(g.authPass), prefs.getString("apass", DEF_AUTH_PASS));
+  bool found = false;
+  bool known = readLegacy(g, found);
+  if (!known) {
+    defaults();
+    LOGL("[cfg] configuracion desconocida: defaults en RAM, NVS intacta");
+    unlock();
+    return;
+  }
 
-  g.framesize    = prefs.getUChar("fs", 10);
-  g.quality      = prefs.getUChar("q", 14);
-  g.fps          = prefs.getUChar("fps", 15);
-  g.brightness   = prefs.getChar("br", 0);
-  g.contrast     = prefs.getChar("co", 0);
-  g.saturation   = prefs.getChar("sa", 0);
-  g.hmirror      = prefs.getBool("hm", false);
-  g.vflip        = prefs.getBool("vf", false);
-  g.ledEnabled   = prefs.getBool("led", false);
-  g.ledIntensity = prefs.getUChar("ledi", 0);
-  g.otaArduino   = prefs.getBool("otaa", false);
-  g.mqttEnabled  = prefs.getBool("mqen", false);
-  copyStr(g.mqttHost, sizeof(g.mqttHost), prefs.getString("mqhost", "192.168.1.33"));
-  g.mqttPort     = prefs.getUShort("mqport", 1883);
-  copyStr(g.mqttUser, sizeof(g.mqttUser), prefs.getString("mquser", ""));
-  copyStr(g.mqttPass, sizeof(g.mqttPass), prefs.getString("mqpass", ""));
-  copyStr(g.mqttBase, sizeof(g.mqttBase), prefs.getString("mqbase", "esp32cam"));
-  g.mqttDisc     = prefs.getBool("mqdisc", true);
-  copyStr(g.mqttDiscPrefix, sizeof(g.mqttDiscPrefix), prefs.getString("mqpref", "homeassistant"));
-  copyStr(g.mqttDevName, sizeof(g.mqttDevName), prefs.getString("mqname", "ESP32-CAM"));
-  g.mqttSnapInterval = prefs.getUShort("mqsnap", 0);
-  g.motionEnabled    = prefs.getBool("moen", false);
-  g.motionSensitivity = prefs.getUChar("mosens", 60);
-  g.motionCooldown   = prefs.getUShort("mocool", 10);
-  g.motionRoiX = prefs.getUChar("mox", 0);
-  g.motionRoiY = prefs.getUChar("moy", 0);
-  g.motionRoiW = prefs.getUChar("mow", 100);
-  g.motionRoiH = prefs.getUChar("moh", 100);
-
-  clampValues();
+  if (!found) defaults();
+  clampValues(g);
+  gRevision   = 0;
+  gActiveSlot = -1;
+  bool ok = saveLocked();
+  LOGF("[cfg] %s rev %u: %s\n", found ? "migracion" : "inicializacion",
+       (unsigned)gRevision, ok ? "OK" : "FALLIDA");
+  unlock();
 }
 
 Data& get() { return g; }
 
 bool save() {
-  prefs.putUShort("cfgv", CONFIG_VERSION);
-  prefs.putString("ssid", g.ssid);
-  prefs.putString("pass", g.pass);
-  prefs.putString("host", g.hostname);
-  prefs.putString("appass", g.apPass);
-  prefs.putString("auser", g.authUser);
-  prefs.putString("apass", g.authPass);
-  prefs.putUChar("fs", g.framesize);
-  prefs.putUChar("q", g.quality);
-  prefs.putUChar("fps", g.fps);
-  prefs.putChar("br", g.brightness);
-  prefs.putChar("co", g.contrast);
-  prefs.putChar("sa", g.saturation);
-  prefs.putBool("hm", g.hmirror);
-  prefs.putBool("vf", g.vflip);
-  prefs.putBool("led", g.ledEnabled);
-  prefs.putUChar("ledi", g.ledIntensity);
-  prefs.putBool("otaa", g.otaArduino);
-  prefs.putBool("mqen", g.mqttEnabled);
-  prefs.putString("mqhost", g.mqttHost);
-  prefs.putUShort("mqport", g.mqttPort);
-  prefs.putString("mquser", g.mqttUser);
-  prefs.putString("mqpass", g.mqttPass);
-  prefs.putString("mqbase", g.mqttBase);
-  prefs.putBool("mqdisc", g.mqttDisc);
-  prefs.putString("mqpref", g.mqttDiscPrefix);
-  prefs.putString("mqname", g.mqttDevName);
-  prefs.putUShort("mqsnap", g.mqttSnapInterval);
-  prefs.putBool("moen", g.motionEnabled);
-  prefs.putUChar("mosens", g.motionSensitivity);
-  prefs.putUShort("mocool", g.motionCooldown);
-  prefs.putUChar("mox", g.motionRoiX);
-  prefs.putUChar("moy", g.motionRoiY);
-  prefs.putUChar("mow", g.motionRoiW);
-  prefs.putUChar("moh", g.motionRoiH);
-  gDirty = false;
-  return true;
+  lock();
+  bool ok = saveLocked();
+  unlock();
+  return ok;
 }
 
 void markDirty() {
@@ -192,31 +273,61 @@ void loop() {
 }
 
 void factoryReset() {
-  prefs.clear();
+  lock();
+  if (!prefs.clear()) {
+    LOGL("[cfg] no se pudo borrar la NVS");
+  }
   defaults();
-  save();
+  gRevision   = 0;
+  gActiveSlot = -1;
+  saveLocked();
+  unlock();
   delay(100);
   ESP.restart();
 }
 
-const char* versionTag() { return "v1"; }
+const char* versionTag() { return "v2"; }
 uint16_t boots() { return gBoots; }
+uint32_t revision() { return gRevision; }
+bool dirty() { return gDirty; }
+bool storageOk() { return gStorageOk; }
 
-void replace(const Data& d) {
+bool replace(const Data& d) {
+  lock();
+  if (memcmp(&g, &d, sizeof(Data)) == 0) {
+    unlock();
+    return true;
+  }
+
+  Data prev = g;
+  uint32_t prevRev = gRevision;
+  int prevSlot = gActiveSlot;
+
   g = d;
-  markDirty();
+  bool ok = saveLocked();
+  if (!ok) {
+    g = prev;
+    gRevision = prevRev;
+    gActiveSlot = prevSlot;
+  }
+  unlock();
+  return ok;
 }
 
 bool setRoi(int x, int y, int w, int h) {
-  if (!setRoi(g, x, y, w, h)) return false;
-  markDirty();
-  return true;
+  lock();
+  bool ok = setRoi(g, x, y, w, h);
+  if (ok) markDirty();
+  unlock();
+  return ok;
 }
 
 bool applyVar(const char* var, int value) {
-  if (!applyVar(g, var, value)) return false;
-  markDirty();
-  return true;
+  lock();
+  bool ok = applyVar(g, var, value);
+  if (ok) markDirty();
+  unlock();
+  return ok;
 }
 
 }  // namespace cfg

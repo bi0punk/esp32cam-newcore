@@ -382,6 +382,9 @@ static void addConfigJson(JsonDocument& d) {
   o["motionRoiY"]       = c.motionRoiY;
   o["motionRoiW"]       = c.motionRoiW;
   o["motionRoiH"]       = c.motionRoiH;
+  o["config_revision"]  = cfg::revision();
+  o["persisted"]        = !cfg::dirty();
+  o["storage_ok"]       = cfg::storageOk();
 }
 
 // ---------------------------------------------------------------------------
@@ -540,15 +543,26 @@ static esp_err_t apiConfigPost(httpd_req_t* req) {
   if (roiTouched && !cfg::setRoi(candidate, rx, ry, rw, rh))
     return badField(req, "motionRoi", "ROI fuera de rango");
 
-  // 2) Publicar la copia validada como una sola operación.
-  if (configTouched) cfg::replace(candidate);
+  // 2) Publicar y persistir la copia validada como una sola operación.
+  bool persisted = true;
+  if (configTouched) {
+    persisted = cfg::replace(candidate);
+    if (!persisted) {
+      JsonDocument r;
+      r["ok"] = false;
+      r["error"] = "no se pudo persistir la configuracion";
+      r["config_revision"] = cfg::revision();
+      return sendJson(req, r, 500);
+    }
+  }
 
   // 3) Aplicar efectos. Los ajustes "live" del sensor no se persisten.
+  bool liveOk = true;
   for (JsonPair kv : d.as<JsonObject>()) {
     const char* key = kv.key().c_str();
     JsonVariant v = kv.value();
     if (v.is<int>() && camera::isLiveVar(key)) {
-      camera::applyLiveVar(key, v.as<int>());
+      if (!camera::applyLiveVar(key, v.as<int>())) liveOk = false;
     }
   }
 
@@ -563,6 +577,9 @@ static esp_err_t apiConfigPost(httpd_req_t* req) {
   JsonDocument r;
   r["ok"] = true;
   r["reboot_required"] = reboot;
+  r["config_revision"] = cfg::revision();
+  r["persisted"] = persisted;
+  r["apply_status"] = liveOk ? "applied" : "degraded";
   return sendJson(req, r);
 }
 

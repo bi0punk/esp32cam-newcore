@@ -57,6 +57,23 @@ Las claves `motionRoiX/Y/W/H` se validan como conjunto. Los ajustes de sensor en
 vivo (`special_effect`, `wb_mode`, `awb`, `aec`, `agc`, `bpc`, `wpc`, `lenc`,
 `dcw`, `colorbar`, etc.) se aceptan y aplican, pero no se persisten.
 
+### Persistencia
+
+La configuración se guarda en NVS como registro versionado con revisión, tamaño
+y CRC32. Se usan dos ranuras alternas (`cfgA`/`cfgB`): se escribe en la inactiva,
+se relee para verificar y solo entonces se activa. Al arrancar se elige la
+revisión válida más reciente.
+
+- `GET /api/v1/config` y `/api/v1/status` incluyen `config_revision`,
+  `persisted` y `storage_ok` dentro de `config`.
+- `POST /api/v1/config` devuelve `config_revision`, `persisted` y
+  `apply_status` (`applied` o `degraded`).
+- Si la escritura o su verificación fallan, responde `500`, conserva la
+  revisión anterior y no anuncia reinicio.
+- En el primer arranque con el esquema v1 se migra automáticamente y se
+  conservan las claves v1 como respaldo para un rollback al firmware 2.0.0.
+  Los cambios posteriores viven solo en el registro nuevo.
+
 | Clave | Tipo | Rango |
 |---|---|---|
 | `framesize` | int | 0–13 |
