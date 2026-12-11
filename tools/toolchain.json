@@ -1,0 +1,22 @@
+{
+  "arduino_cli": "1.6.0",
+  "fqbn": "esp32:esp32:esp32cam:PartitionScheme=min_spiffs",
+  "sketch": "esp32cam-newcore",
+  "board": "AI Thinker ESP32-CAM",
+  "core": "esp32:esp32@3.3.10",
+  "partition_scheme": "min_spiffs",
+  "libraries": {
+    "ArduinoJson": "7.4.3",
+    "PubSubClient": "2.8.0"
+  },
+  "camera": {
+    "repo": "https://github.com/espressif/esp32-camera",
+    "tag": "v2.2.0"
+  },
+  "flash": {
+    "bootloader": "0x1000",
+    "partitions": "0x8000",
+    "boot_app0": "0xE000",
+    "app": "0x10000"
+  }
+}
