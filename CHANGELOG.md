@@ -26,6 +26,13 @@ Todas las versiones relevantes de **esp32cam-newcore**.
 - Los rechazos del stream (`too many clients`/`no slots`) devuelven JSON válido
   completo. Si FrameHub no puede crear todos sus recursos, los libera y arranca
   sin streams en lugar de quedar a medias.
+- El portal cautivo detiene el API antes de ocupar el puerto 80, escapa el HTML,
+  valida SSID/clave/hostname y persiste con la configuración transaccional. Se
+  cierra a los 10 min sin uso y reintenta STA; la clave del AP ya no se registra
+  en logs.
+- La cookie de sesión solo se crea en el login. Basic ya no crea sesión ni
+  cookie (scripts independientes) y el buffer de `Set-Cookie` es estable por
+  sesión, corrigiendo cabeceras corruptas en capturas y errores de config.
 
 ### Corregido
 

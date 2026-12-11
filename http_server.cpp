@@ -29,6 +29,7 @@ namespace httpd {
 static httpd_handle_t gApi = nullptr;
 static httpd_handle_t gStream = nullptr;
 static char gError[80] = "";
+static volatile bool gStopping = false;
 static constexpr int      SESSION_MAX    = 4;
 static constexpr uint32_t SESSION_TTL_S  = 12UL * 3600UL;
 
@@ -157,26 +158,56 @@ static void dropSession(const char* tok) {
   portEXIT_CRITICAL(&gSessMux);
 }
 
+static void dropAllSessions() {
+  portENTER_CRITICAL(&gSessMux);
+  for (int i = 0; i < SESSION_MAX; i++) gSessions[i].used = false;
+  portEXIT_CRITICAL(&gSessMux);
+}
+
 static bool checkCookie(httpd_req_t* req) {
   char sid[40];
   return getCookieSid(req, sid, sizeof(sid)) && sessionValid(sid);
 }
 
+// httpd_resp_set_hdr no copia el valor: el buffer debe seguir vivo hasta el
+// envío. Se usa un buffer estable por slot de sesión.
+static char gCookieBufs[SESSION_MAX][160];
+static char gCookieClear[96];
+
+static int findSessionSlot(const char* tok) {
+  int slot = -1;
+  portENTER_CRITICAL(&gSessMux);
+  for (int i = 0; i < SESSION_MAX; i++) {
+    if (gSessions[i].used && !strcmp(gSessions[i].token, tok)) {
+      slot = i;
+      break;
+    }
+  }
+  portEXIT_CRITICAL(&gSessMux);
+  return slot;
+}
+
 static void setSessionCookie(httpd_req_t* req, const char* token, uint32_t maxAge) {
-  static char cookie[140];
-  snprintf(cookie, sizeof(cookie),
+  char* buf;
+  size_t cap;
+  if (token && *token) {
+    int slot = findSessionSlot(token);
+    if (slot < 0) slot = 0;
+    buf = gCookieBufs[slot];
+    cap = sizeof(gCookieBufs[slot]);
+  } else {
+    buf = gCookieClear;
+    cap = sizeof(gCookieClear);
+  }
+  snprintf(buf, cap,
            "sid=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%u", token, maxAge);
-  httpd_resp_set_hdr(req, "Set-Cookie", cookie);
+  httpd_resp_set_hdr(req, "Set-Cookie", buf);
 }
 
 static bool authorized(httpd_req_t* req) {
   if (checkCookie(req)) return true;
-  if (checkBasic(req)) {
-    char tok[33];
-    if (createSession(tok, sizeof(tok))) setSessionCookie(req, tok, SESSION_TTL_S);
-    return true;
-  }
-  return false;
+  // Basic se mantiene para scripts; no crea sesión ni cookie.
+  return checkBasic(req);
 }
 
 static esp_err_t deny(httpd_req_t* req) {
@@ -983,8 +1014,9 @@ static void streamTask(void* arg) {
   uint32_t lastFrame = millis();
 
   while (true) {
+    if (gStopping) break;
     if (!hub::take(id, 1000)) {
-      if (!net::connected()) break;
+      if (gStopping || !net::connected()) break;
       if (millis() - lastFrame > 10000) {
         LOGF("[hub] cliente %d sin frames durante 10 s\n", id);
         break;
@@ -1023,6 +1055,13 @@ static void streamTask(void* arg) {
 
 static esp_err_t streamHandler(httpd_req_t* req) {
   if (!authorized(req)) return deny(req);
+
+  if (gStopping) {
+    httpd_resp_set_status(req, "503 Service Unavailable");
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Retry-After", "2");
+    return httpd_resp_send(req, "{\"error\":\"restarting\"}", HTTPD_RESP_USE_STRLEN);
+  }
 
   if (hub::activeClients() >= hub::MAX_CLIENTS) {
     httpd_resp_set_status(req, "503 Service Unavailable");
@@ -1187,7 +1226,23 @@ bool begin() {
   LOGF("[http] API :%d (%u rutas)  stream :%d (%u rutas)\n",
        HTTP_PORT, (unsigned)API_ROUTE_COUNT,
        STREAM_PORT, (unsigned)STREAM_ROUTE_COUNT);
+  gStopping = false;
   return true;
+}
+
+void stop() {
+  if (!gApi && !gStream) return;
+  gStopping = true;
+  dropAllSessions();
+  if (gStream) {
+    httpd_stop(gStream);
+    gStream = nullptr;
+  }
+  if (gApi) {
+    httpd_stop(gApi);
+    gApi = nullptr;
+  }
+  LOGL("[http] servidores detenidos para transición de red");
 }
 
 bool started() { return gApi != nullptr && gStream != nullptr; }
