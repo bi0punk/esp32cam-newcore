@@ -1,12 +1,12 @@
 #include "led.h"
 #include "app_config.h"
 #include "config_store.h"
+#include "frame_hub.h"
 #include <atomic>
 #include "log.h"
 
 namespace led {
 
-static std::atomic<int>  gClients{0};
 static std::atomic<bool> gManual{false};
 static bool              gReady = false;
 static int               gDuty  = 0;
@@ -20,8 +20,10 @@ void begin() {
     gReady = false;
     return;
   }
-  gClients = 0;
-  gManual  = cfg::get().ledEnabled;
+  // Arranque con el flash apagado; se conserva la intensidad preferida.
+  gManual = false;
+  cfg::get().ledEnabled = false;
+  cfg::markDirty();
   gManualSince = millis();
   gReady = true;
   apply();
@@ -52,18 +54,7 @@ void setEnabled(bool on) {
   apply();
 }
 
-void streamStarted() {
-  gClients++;
-  apply();
-}
-
-void streamEnded() {
-  int n = gClients.load();
-  if (n > 0) gClients = n - 1;
-  apply();
-}
-
-int  streamClients() { return gClients.load(); }
+int  streamClients() { return hub::activeClients(); }
 bool isOn()          { return gDuty > 0; }
 int  duty()          { return gDuty; }
 
@@ -72,8 +63,7 @@ void loop() {
     if (millis() - gManualSince > MANUAL_SAFETY_MS) {
       LOGL("[led] apagado automático tras 5 min");
       setEnabled(false);
-      cfg::get().ledEnabled = false;
-      cfg::save();
+      cfg::markDirty();
     }
   }
 }

@@ -4,12 +4,10 @@
 namespace led {
 
 void begin();
-void apply();                 // recalcula el duty según config + clientes
+void apply();                 // recalcula el duty según el control manual
 void setIntensity(uint8_t v); // 0..255 (no enciende por sí solo)
 void setEnabled(bool on);     // encendido manual
-void streamStarted();
-void streamEnded();
-int  streamClients();
+int  streamClients();         // fuente única: FrameHub
 bool isOn();
 int  duty();
 

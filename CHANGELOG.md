@@ -17,6 +17,9 @@ Todas las versiones relevantes de **esp32cam-newcore**.
 - Métricas de stack libre, heap máximo asignable y `ready`. Se valida la
   creación de tareas/mutex y el PWM del LED; movimiento libera sus buffers si
   no puede crear la tarea.
+- LED con un solo dueño: `streamClients()` sale de `hub::activeClients()` y el
+  stream ya no incrementa un contador paralelo. Arranca apagado conservando la
+  intensidad preferida; el auto-apagado de 5 min persiste de forma diferida.
 
 ### Corregido
 
