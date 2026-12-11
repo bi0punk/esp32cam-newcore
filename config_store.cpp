@@ -4,6 +4,7 @@
 #include <Preferences.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include <esp_random.h>
 #include <cstring>
 #include "log.h"
 
@@ -50,14 +51,33 @@ static String uniqueMqttName() {
   return String(buf);
 }
 
+// Contraseña aleatoria sin caracteres ambiguos. Solo se muestra por serie en
+// el primer arranque o tras un reset de fábrica; nunca va al log en RAM.
+static void randomToken(char* out, size_t len) {
+  static const char alphabet[] = "abcdefghjkmnpqrstuvwxyz23456789";
+  if (!out || len < 2) return;
+  for (size_t i = 0; i + 1 < len; i++) {
+    out[i] = alphabet[esp_random() % (sizeof(alphabet) - 1)];
+  }
+  out[len - 1] = '\0';
+}
+
+static void printProvisioning() {
+  uint32_t mac = (uint32_t)ESP.getEfuseMac();
+  Serial.printf("\n[setup] Credenciales iniciales (canal local serie):\n");
+  Serial.printf("  HTTP: %s / %s\n", g.authUser, g.authPass);
+  Serial.printf("  AP:   ESP32CAM-%04X / %s\n", (unsigned)(mac & 0xFFFF), g.apPass);
+  Serial.printf("  Cambia la clave HTTP al primer uso.\n\n");
+}
+
 static void defaults() {
   memset(&g, 0, sizeof(g));
   copyStr(g.ssid,     sizeof(g.ssid),     DEF_WIFI_SSID);
   copyStr(g.pass,     sizeof(g.pass),     DEF_WIFI_PASS);
   copyStr(g.hostname, sizeof(g.hostname), DEF_HOSTNAME);
-  copyStr(g.apPass,   sizeof(g.apPass),   DEF_AP_PASS);
+  randomToken(g.apPass, 11);
   copyStr(g.authUser, sizeof(g.authUser), DEF_AUTH_USER);
-  copyStr(g.authPass, sizeof(g.authPass), DEF_AUTH_PASS);
+  randomToken(g.authPass, 13);
 
   g.framesize    = 10;   // FRAMESIZE_VGA
   g.quality      = 14;
@@ -287,6 +307,7 @@ void begin() {
   bool ok = saveLocked();
   gSource = found ? Source::Legacy : Source::Defaults;
   gLegacyBackup = found;
+  if (!found) printProvisioning();
   LOGF("[cfg] %s rev %u: %s\n", found ? "migracion" : "inicializacion",
        (unsigned)gRevision, ok ? "OK" : "FALLIDA");
   unlock();
@@ -323,6 +344,7 @@ void factoryReset() {
   gSavedValid = false;
   gLegacyBackup = false;
   saveLocked();
+  printProvisioning();
   unlock();
   delay(100);
   ESP.restart();

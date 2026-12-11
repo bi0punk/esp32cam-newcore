@@ -78,6 +78,8 @@ int main() {
   CHECK(!cfg::setString(d, "hostname", "12345678901234567890123456789012"));
   CHECK(cfg::setString(d, "authUser", "abc"));
   CHECK(!cfg::setString(d, "authUser", "ab"));
+  CHECK(cfg::setString(d, "apPass", "12345678"));
+  CHECK(!cfg::setString(d, "apPass", "1234567"));
   CHECK(cfg::setString(d, "mqttHost", ""));
   CHECK(!cfg::setString(d, "mqttBase", ""));
 

@@ -19,6 +19,7 @@ bool setString(Data& d, const char* key, const char* value) {
   if (!strcmp(key, "ssid"))           return copyChecked(d.ssid,     sizeof(d.ssid),     value, 1, 32);
   if (!strcmp(key, "pass"))           return copyChecked(d.pass,     sizeof(d.pass),     value, 0, 63);
   if (!strcmp(key, "hostname"))       return copyChecked(d.hostname, sizeof(d.hostname), value, 1, 31);
+  if (!strcmp(key, "apPass"))         return copyChecked(d.apPass, sizeof(d.apPass), value, 8, 63);
   if (!strcmp(key, "authUser"))       return copyChecked(d.authUser, sizeof(d.authUser), value, 3, 31);
   if (!strcmp(key, "authPass"))       return copyChecked(d.authPass, sizeof(d.authPass), value, 4, 63);
   if (!strcmp(key, "mqttHost"))       return copyChecked(d.mqttHost, sizeof(d.mqttHost), value, 0, 63);

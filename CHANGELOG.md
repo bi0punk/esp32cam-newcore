@@ -37,6 +37,11 @@ Todas las versiones relevantes de **esp32cam-newcore**.
   (`esp32cam-XXXXXX`); los migrados conservan su base. `status.mqtt` publica
   `base`/`client_id` y se añade la guía `docs/HA_MIGRATION.md` para separar
   cámaras y limpiar descubrimiento retenido.
+- Equipos nuevos generan claves HTTP y AP aleatorias en el primer arranque y
+  las muestran solo por el puerto serie; `apPass` es configurable (8–63) y el
+  reset de fábrica regenera las claves. Guía en `docs/CREDENTIALS.md`.
+- Guía de despliegue seguro `docs/SECURITY.md`: HTTPS por reverse proxy, MQTT
+  TLS en gateway/VLAN y límites de integridad OTA (SHA-256 no es firma).
 - Los rechazos del stream (`too many clients`/`no slots`) devuelven JSON válido
   completo. Si FrameHub no puede crear todos sus recursos, los libera y arranca
   sin streams en lugar de quedar a medias.

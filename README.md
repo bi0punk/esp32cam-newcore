@@ -25,6 +25,8 @@ stream MJPEG multi-cliente, OTA, API autenticada, UI web y métricas Prometheus.
 ## Documentación
 
 - [API v1 completa](docs/API.md) — endpoints, configuración y MQTT.
+- [Credenciales](docs/CREDENTIALS.md) — provisioning local y rotación.
+- [Seguridad](docs/SECURITY.md) — HTTPS/MQTT por gateway, VLAN y límites.
 - [CHANGELOG](CHANGELOG.md) — historial de versiones.
 
 ## Instalación rápida
@@ -43,7 +45,9 @@ Tras el primer flasheo, las actualizaciones se hacen por OTA:
 ./ota.sh build/esp32cam-newcore.ino.bin <ip>
 ```
 
-Credenciales por defecto: **admin / esp32cam** (cámbialas al primer uso).
+Equipos **nuevos**: las claves HTTP y del AP se generan al azar y se muestran
+solo por el puerto serie en el primer arranque. Los equipos migrados conservan
+sus credenciales; las de fábrica históricas son **admin / esp32cam**.
 
 
 ## Qué incluye esta versión
