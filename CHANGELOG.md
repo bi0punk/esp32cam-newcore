@@ -33,6 +33,9 @@ Todas las versiones relevantes de **esp32cam-newcore**.
 - La cookie de sesión solo se crea en el login. Basic ya no crea sesión ni
   cookie (scripts independientes) y el buffer de `Set-Cookie` es estable por
   sesión, corrigiendo cabeceras corruptas en capturas y errores de config.
+- Cambiar `authUser`/`authPass` (API o consola `auth`) invalida las sesiones y
+  cierra sus streams. Logout y expiración también los cierran, terminando el
+  chunked para que el cliente salga de inmediato.
 
 ### Corregido
 

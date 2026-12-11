@@ -30,6 +30,7 @@ static httpd_handle_t gApi = nullptr;
 static httpd_handle_t gStream = nullptr;
 static char gError[80] = "";
 static volatile bool gStopping = false;
+static volatile uint32_t gAuthGeneration = 0;
 static constexpr int      SESSION_MAX    = 4;
 static constexpr uint32_t SESSION_TTL_S  = 12UL * 3600UL;
 
@@ -562,6 +563,7 @@ static esp_err_t apiConfigPost(httpd_req_t* req) {
   bool configTouched = false;
   bool reboot = false;
   bool mqttTouched = false;
+  bool authTouched = false;
   bool roiTouched = false;
   int rx = candidate.motionRoiX, ry = candidate.motionRoiY;
   int rw = candidate.motionRoiW, rh = candidate.motionRoiH;
@@ -588,6 +590,8 @@ static esp_err_t apiConfigPost(httpd_req_t* req) {
         return badField(req, key, "valor fuera de rango");
       if (!strcmp(key, "ssid") || !strcmp(key, "pass") || !strcmp(key, "hostname"))
         reboot = true;
+      if (!strcmp(key, "authUser") || !strcmp(key, "authPass"))
+        authTouched = true;
       if (strncmp(key, "mqtt", 4) == 0) mqttTouched = true;
       configTouched = true;
       continue;
@@ -637,6 +641,7 @@ static esp_err_t apiConfigPost(httpd_req_t* req) {
     led::setEnabled(cfg::get().ledEnabled);
   }
   if (mqttTouched) mqtt::restart();
+  if (authTouched) invalidateSessions();
 
   camera::Status cs = camera::status();
   JsonDocument r;
@@ -1002,6 +1007,9 @@ static esp_err_t apiHealthHandler(httpd_req_t* req) {
 struct StreamCtx {
   httpd_req_t* req;
   int          id;
+  uint32_t     authGen;
+  char         sid[40];
+  bool         viaCookie;
 };
 
 static void streamTask(void* arg) {
@@ -1015,6 +1023,14 @@ static void streamTask(void* arg) {
 
   while (true) {
     if (gStopping) break;
+    if (ctx->authGen != gAuthGeneration) {
+      LOGF("[http] stream %d: auth cambiada\n", id);
+      break;
+    }
+    if (ctx->viaCookie && !sessionValid(ctx->sid)) {
+      LOGF("[http] stream %d: sesión revocada\n", id);
+      break;
+    }
     if (!hub::take(id, 1000)) {
       if (gStopping || !net::connected()) break;
       if (millis() - lastFrame > 10000) {
@@ -1047,6 +1063,11 @@ static void streamTask(void* arg) {
     }
   }
 
+  if (res == ESP_OK) {
+    // Termina el chunked para que el cliente cierre de inmediato
+    // (revocación de sesión, cambio de red o timeout de frames).
+    httpd_resp_send_chunk(req, nullptr, 0);
+  }
   hub::unsubscribe(id);
   httpd_req_async_handler_complete(req);
   free(ctx);
@@ -1054,7 +1075,8 @@ static void streamTask(void* arg) {
 }
 
 static esp_err_t streamHandler(httpd_req_t* req) {
-  if (!authorized(req)) return deny(req);
+  bool cookieAuth = checkCookie(req);
+  if (!cookieAuth && !checkBasic(req)) return deny(req);
 
   if (gStopping) {
     httpd_resp_set_status(req, "503 Service Unavailable");
@@ -1099,6 +1121,11 @@ static esp_err_t streamHandler(httpd_req_t* req) {
   }
   ctx->req = copy;
   ctx->id  = id;
+  ctx->authGen = gAuthGeneration;
+  ctx->viaCookie = cookieAuth;
+  ctx->sid[0] = '\0';
+  if (cookieAuth) getCookieSid(req, ctx->sid, sizeof(ctx->sid));
+  LOGF("[http] stream id=%d cookie=%d\n", id, (int)cookieAuth);
 
   if (xTaskCreatePinnedToCore(streamTask, "mjpeg", 8192, ctx, 5, nullptr, 1) != pdPASS) {
     hub::unsubscribe(id);
@@ -1243,6 +1270,12 @@ void stop() {
     gApi = nullptr;
   }
   LOGL("[http] servidores detenidos para transición de red");
+}
+
+void invalidateSessions() {
+  dropAllSessions();
+  gAuthGeneration++;
+  LOGL("[http] sesiones y streams invalidados por cambio de credenciales");
 }
 
 bool started() { return gApi != nullptr && gStream != nullptr; }
