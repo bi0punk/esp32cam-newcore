@@ -35,7 +35,9 @@ void setup() {
   bool camOk = camera::begin();
   LOGF("[cam] %s\n", camOk ? "inicializada" : camera::status().error);
 
-  hub::begin();
+  if (!hub::begin()) {
+    LOGL("[hub] no disponible: streams deshabilitados");
+  }
 
   led::begin();   // después de la cámara: comparte periférico LEDC
   console::begin();

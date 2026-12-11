@@ -495,6 +495,7 @@ static esp_err_t apiStatusHandler(httpd_req_t* req) {
   JsonObject h = d["hub"].to<JsonObject>();
   h["fps"]       = st.fps;
   h["published"] = st.published;
+  h["delivered"] = st.delivered;
   h["drops"]     = st.drops;
   h["clients"]   = st.clients;
   h["target"]    = cfg::get().fps;
@@ -629,6 +630,7 @@ static esp_err_t captureHandler(httpd_req_t* req) {
     httpd_resp_set_hdr(req, "Content-Disposition", "inline; filename=capture.jpg");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     esp_err_t res = httpd_resp_send(req, (const char*)d, len);
+    if (res == ESP_OK) hub::markDelivered(hub::SNAPSHOT_ID);
     hub::release(hub::SNAPSHOT_ID);
     return res;
   }
@@ -826,6 +828,7 @@ static esp_err_t metricsHandler(httpd_req_t* req) {
     "esp32cam_camera_failures %d\n"
     "esp32cam_hub_fps %u\n"
     "esp32cam_hub_published_total %lu\n"
+    "esp32cam_hub_delivered_total %lu\n"
     "esp32cam_hub_drops_total %lu\n"
     "esp32cam_hub_clients %u\n"
     "esp32cam_stream_clients %d\n"
@@ -836,8 +839,8 @@ static esp_err_t metricsHandler(httpd_req_t* req) {
     cs.ready ? 1 : 0, camera::stateName(cs.state),
     (unsigned long)cs.generation, (unsigned long)cs.nextRetryInMs,
     (unsigned long)cs.frames, cs.failures, h.fps, (unsigned long)h.published,
-    (unsigned long)h.drops, h.clients, led::streamClients(),
-    (int)esp_reset_reason());
+    (unsigned long)h.delivered, (unsigned long)h.drops, h.clients,
+    led::streamClients(), (int)esp_reset_reason());
 
   httpd_resp_set_type(req, "text/plain; version=0.0.4");
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -912,6 +915,7 @@ static void streamTask(void* arg) {
 
     hub::release(id);
     if (res != ESP_OK) break;
+    hub::markDelivered(id);
 
     // Detección temprana de cliente desconectado.
     int fd = httpd_req_to_sockfd(req);

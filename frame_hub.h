@@ -7,7 +7,9 @@ namespace hub {
 static constexpr int SNAPSHOT_ID = 0;
 static constexpr int MAX_CLIENTS = 3;
 
-void begin();
+bool begin();              // crea recursos y productor; false si falta algo
+bool ready();
+void invalidateAll();      // invalida frames retenidos (cambio de resolución)
 
 int  subscribe();          // devuelve id o -1
 void unsubscribe(int id);
@@ -24,9 +26,11 @@ uint32_t seq(int id);
 uint32_t published();
 uint32_t lastPublishMs();
 int      activeClients();
+void     markDelivered(int id);
 
 struct Stats {
   uint32_t published;
+  uint32_t delivered;
   uint32_t drops;
   uint16_t clients;
   uint16_t fps;

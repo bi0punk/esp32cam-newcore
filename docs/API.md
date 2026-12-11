@@ -143,6 +143,13 @@ propietario del driver:
 Los ajustes solicitados siguen en `config`; los efectivos permiten detectar una
 aplicación degradada. No se expone ningún puntero al driver.
 
+## FrameHub
+
+`GET /api/v1/status` incluye `hub` con `fps`, `published`, `delivered`, `drops`,
+`clients` y `target`. `delivered` cuenta frames entregados a clientes (puede
+superar `published` con varios clientes). `GET /stream` admite hasta 3 clientes
+simultáneos; el cuarto recibe `503` con JSON.
+
 ## Acciones
 
 | Método | Ruta | Descripción |
