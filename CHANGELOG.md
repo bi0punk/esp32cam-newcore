@@ -2,7 +2,7 @@
 
 Todas las versiones relevantes de **esp32cam-newcore**.
 
-## [Unreleased]
+## [2.1.0] — 2026-12-11
 
 ### Añadido
 
