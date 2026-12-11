@@ -38,7 +38,7 @@ Códigos: `200` OK · `400` parámetro inválido · `401` no autorizado · `500`
 |---|---|---|
 | GET | `/api/v1/snapshot` | JPEG instantáneo (del hub si hay stream) |
 | GET | `/capture` | alias de snapshot (compatibilidad) |
-| GET | `/control?var=...&val=...` | compatibilidad; validado |
+| GET | `/control?var=...&val=...` | compatibilidad; `val` debe ser un entero decimal exacto |
 | GET | `/stream` (puerto 81) | MJPEG multipart |
 
 ## Configuración

@@ -23,6 +23,8 @@ Todas las versiones relevantes de **esp32cam-newcore**.
 - `build.sh` deriva esptool/core de Arduino CLI (sin rutas personales fijas).
 - `verify.sh` comprueba 24 casos (auth, JSON, errores por campo, JPEG, stream,
   métricas, revisión de config) con temporales por invocación y sin `bash -c`.
+- `save()` compara el CRC de la configuración y no crea una revisión nueva si
+  no hubo cambios efectivos (`/control` o MQTT con el mismo valor).
 - `ota.sh` valida archivo, magic ESP32 y tamaño de ranura; usa timeouts separados
   y devuelve error ante fallo de red, HTTP distinto de 200 o respuesta no OK.
 - El control heredado `/control` usa un parser entero estricto: rechaza sufijos,

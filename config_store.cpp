@@ -21,6 +21,8 @@ static uint32_t gRevision = 0;
 static int      gActiveSlot = -1;      // 0 = cfgA, 1 = cfgB, -1 = sin registro
 static SemaphoreHandle_t gMux = nullptr;
 static bool     gStorageOk = true;
+static uint32_t gSavedCrc = 0;
+static bool     gSavedValid = false;
 
 enum class Source : uint8_t { Record, Legacy, Defaults, Unknown };
 static Source gSource = Source::Defaults;
@@ -174,6 +176,13 @@ static bool saveLocked() {
   const uint32_t nextRev = gRevision + 1;
   const int slot = (gActiveSlot == 0) ? 1 : 0;
   const char* key = (slot == 0) ? "cfgA" : "cfgB";
+  const uint32_t crc = recordCrc(g);
+
+  // Sin cambios efectivos no se crea una revisión nueva.
+  if (gSavedValid && crc == gSavedCrc) {
+    gDirty = false;
+    return true;
+  }
 
   uint8_t buf[RECORD_MAX_SIZE];
   size_t len = encodeRecord(g, nextRev, buf, sizeof(buf));
@@ -204,6 +213,8 @@ static bool saveLocked() {
   gDirty      = false;
   gStorageOk  = true;
   gSource     = Source::Record;
+  gSavedCrc   = crc;
+  gSavedValid = true;
   return true;
 }
 
@@ -234,6 +245,8 @@ void begin() {
     }
     clampValues(g);
     gSource = Source::Record;
+    gSavedCrc = recordCrc(g);
+    gSavedValid = true;
     gLegacyBackup = (prefs.getUShort("cfgv", 0) == LEGACY_VERSION);
     LOGF("[cfg] registro rev %u (%c)\n", (unsigned)gRevision, gActiveSlot == 0 ? 'A' : 'B');
     unlock();
@@ -291,6 +304,7 @@ void factoryReset() {
   defaults();
   gRevision   = 0;
   gActiveSlot = -1;
+  gSavedValid = false;
   gLegacyBackup = false;
   saveLocked();
   unlock();
