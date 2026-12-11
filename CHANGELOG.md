@@ -4,6 +4,11 @@ Todas las versiones relevantes de **esp32cam-newcore**.
 
 ## [Unreleased]
 
+### Añadido
+
+- Validación de configuración separada en `config_validate.*` (sin Arduino ni
+  NVS) y tests host ejecutados en CI (`host-tests`).
+
 ### Corregido
 
 - Las rutas `/api/v1/reboot` y `/api/v1/factory-reset` no se registraban al
