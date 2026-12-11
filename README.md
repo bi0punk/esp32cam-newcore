@@ -50,7 +50,8 @@ Credenciales por defecto: **admin / esp32cam** (cámbialas al primer uso).
 
 - **Arranque sin bucles**: si la cámara falla no reinicia; sirve diagnóstico por web y serie.
 - **WiFi no bloqueante** con reintentos y **portal cautivo** si no conecta
-  (red `ESP32CAM-XXXX`, WPA2 `esp32cam`, web en `http://192.168.4.1`).
+  (red `ESP32CAM-XXXX`, WPA2 `esp32cam`, web en `http://192.168.4.1`; se cierra
+  tras 10 min sin uso y reintenta la red guardada).
 - **mDNS** `esp32cam.local` (requiere `avahi` en el PC).
 - **Autenticación**: login con sesión (cookie `HttpOnly`, 12 h, hasta 4 sesiones) y
   **HTTP Basic** para scripts. La cookie se comparte entre puertos, así el `<img>`

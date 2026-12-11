@@ -1,7 +1,12 @@
 # API v1 — ESP32-CAM NewCore
 
 Base: `http://<ip>/`. Autenticación por **cookie de sesión** (`POST /api/v1/login`) o
-**HTTP Basic** en cualquier petición.
+**HTTP Basic** en cualquier petición. Solo el login emite `Set-Cookie`; Basic no
+crea sesión ni cookie y está pensado para scripts.
+
+El **portal de rescate** (`ESP32CAM-XXXX`) usa el puerto 80: el API se detiene
+antes de levantarlo y se reactiva al volver a STA. El portal se cierra solo tras
+10 minutos sin conexión y reintenta la red guardada.
 
 ```bash
 # Login (guarda la cookie en cookies.txt)

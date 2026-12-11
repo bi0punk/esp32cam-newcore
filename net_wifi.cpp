@@ -1,6 +1,7 @@
 #include "net_wifi.h"
 #include "app_config.h"
 #include "config_store.h"
+#include "http_server.h"
 #include <WiFi.h>
 #include <ESPmDNS.h>
 #include <WebServer.h>
@@ -12,10 +13,12 @@ namespace net {
 
 static State    gState = State::Idle;
 static uint32_t gSince = 0;
+static uint32_t gPortalSince = 0;
 static int      gRetries = 0;
 static DNSServer gDns;
 static WebServer gPortal(80);
 static bool     gPortalRunning = false;
+static bool     gPortalConfigured = false;
 
 static const char PORTAL_HTML[] PROGMEM = R"HTML(<!doctype html>
 <html lang="es"><head><meta charset="utf-8">
@@ -57,71 +60,125 @@ static String apName() {
   return String(buf);
 }
 
+static String htmlEscape(const String& in) {
+  String out;
+  out.reserve(in.length() + 8);
+  for (size_t i = 0; i < in.length(); i++) {
+    char c = in[i];
+    switch (c) {
+      case '&':  out += "&amp;"; break;
+      case '<':  out += "&lt;"; break;
+      case '>':  out += "&gt;"; break;
+      case '"':  out += "&quot;"; break;
+      case '\'': out += "&#39;"; break;
+      default:   out += c; break;
+    }
+  }
+  return out;
+}
+
+static void stopPortal() {
+  if (!gPortalRunning) return;
+  gPortal.stop();
+  gDns.stop();
+  gPortalRunning = false;
+  LOGL("[net] portal detenido");
+}
+
 static void startPortal() {
   if (gPortalRunning) return;
 
   LOGL("[net] activando portal cautivo");
+  httpd::stop();  // libera el puerto 80 antes de WebServer
+  stopPortal();
+
   WiFi.disconnect(true);
   WiFi.mode(WIFI_AP);
   delay(50);
 
   String ap = apName();
   bool ok = WiFi.softAP(ap.c_str(), cfg::get().apPass);
-  LOGF("[net] AP '%s' ok=%d IP=%s pass=%s\n",
-                ap.c_str(), ok, WiFi.softAPIP().toString().c_str(),
-                cfg::get().apPass);
+  if (!ok) {
+    LOGL("[net] no se pudo levantar el AP de rescate");
+    gState = State::Failed;
+    gSince = millis();
+    return;
+  }
+  LOGF("[net] AP '%s' IP=%s\n", ap.c_str(), WiFi.softAPIP().toString().c_str());
 
-  gDns.start(53, "*", WiFi.softAPIP());
+  if (!gDns.start(53, "*", WiFi.softAPIP())) {
+    LOGL("[net] DNS del portal no arrancó");
+  }
 
-  gPortal.on("/", HTTP_GET, []() {
-    String html = FPSTR(PORTAL_HTML);
-    html.replace("%SSID%", cfg::get().ssid);
-    html.replace("%HOST%", cfg::get().hostname);
-    html.replace("%AP%", apName());
-    html.replace("%IP%", WiFi.softAPIP().toString());
-    gPortal.send(200, "text/html; charset=utf-8", html);
-  });
+  if (!gPortalConfigured) {
+    gPortal.on("/", HTTP_GET, []() {
+      String html = FPSTR(PORTAL_HTML);
+      html.replace("%SSID%", htmlEscape(cfg::get().ssid));
+      html.replace("%HOST%", htmlEscape(cfg::get().hostname));
+      html.replace("%AP%", htmlEscape(apName()));
+      html.replace("%IP%", WiFi.softAPIP().toString());
+      gPortal.sendHeader("X-Content-Type-Options", "nosniff");
+      gPortal.sendHeader("X-Frame-Options", "DENY");
+      gPortal.sendHeader("Referrer-Policy", "no-referrer");
+      gPortal.send(200, "text/html; charset=utf-8", html);
+    });
 
-  gPortal.on("/save", HTTP_POST, []() {
-    String ssid = gPortal.arg("ssid");
-    String pass = gPortal.arg("pass");
-    String host = gPortal.arg("host");
+    gPortal.on("/save", HTTP_POST, []() {
+      String ssid = gPortal.arg("ssid");
+      String pass = gPortal.arg("pass");
+      String host = gPortal.arg("host");
 
-    if (ssid.length() == 0 || ssid.length() > 32) {
-      gPortal.send(400, "text/plain", "SSID invalido");
-      return;
-    }
-    cfg::Data& c = cfg::get();
-    strncpy(c.ssid, ssid.c_str(), sizeof(c.ssid) - 1);
-    c.ssid[sizeof(c.ssid) - 1] = '\0';
-    if (pass.length() > 0) {
-      strncpy(c.pass, pass.c_str(), sizeof(c.pass) - 1);
-      c.pass[sizeof(c.pass) - 1] = '\0';
-    }
-    if (host.length() > 0) {
-      strncpy(c.hostname, host.c_str(), sizeof(c.hostname) - 1);
-      c.hostname[sizeof(c.hostname) - 1] = '\0';
-    }
-    cfg::save();
+      if (ssid.length() == 0 || ssid.length() > 32 ||
+          pass.length() > 63 || host.length() > 31) {
+        gPortal.send(400, "text/plain; charset=utf-8", "Datos fuera de rango");
+        return;
+      }
 
-    gPortal.send(200, "text/html; charset=utf-8",
-      "<!doctype html><meta charset=utf-8><body style='font:16px system-ui;background:#0b0d10;color:#e7eaf0;padding:40px'>"
-      "<h2>Guardado</h2><p>Reiniciando y conectando a la nueva red...</p></body>");
-    delay(800);
-    ESP.restart();
-  });
+      cfg::Data candidate = cfg::get();
+      if (!cfg::setString(candidate, "ssid", ssid.c_str())) {
+        gPortal.send(400, "text/plain; charset=utf-8", "SSID invalido");
+        return;
+      }
+      if (pass.length() > 0 && !cfg::setString(candidate, "pass", pass.c_str())) {
+        gPortal.send(400, "text/plain; charset=utf-8", "Clave invalida");
+        return;
+      }
+      if (host.length() > 0 && !cfg::setString(candidate, "hostname", host.c_str())) {
+        gPortal.send(400, "text/plain; charset=utf-8", "Hostname invalido");
+        return;
+      }
+      if (!cfg::replace(candidate)) {
+        gPortal.send(500, "text/plain; charset=utf-8", "No se pudo guardar la configuracion");
+        return;
+      }
 
-  gPortal.onNotFound([]() {
-    gPortal.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/", true);
-    gPortal.send(302, "text/plain", "");
-  });
+      gPortal.send(200, "text/html; charset=utf-8",
+        "<!doctype html><meta charset=utf-8><body style='font:16px system-ui;background:#0b0d10;color:#e7eaf0;padding:40px'>"
+        "<h2>Guardado</h2><p>Reiniciando y conectando a la nueva red...</p></body>");
+      delay(800);
+      ESP.restart();
+    });
+
+    gPortal.onNotFound([]() {
+      gPortal.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/", true);
+      gPortal.send(302, "text/plain", "");
+    });
+    gPortalConfigured = true;
+  }
 
   gPortal.begin();
   gPortalRunning = true;
+  gPortalSince = millis();
   gState = State::Portal;
 }
 
 static void onConnected() {
+  if (gPortalRunning) {
+    stopPortal();
+    WiFi.softAPdisconnect(true);
+  }
+  WiFi.mode(WIFI_STA);
+  WiFi.setHostname(cfg::get().hostname);
   gState = State::Connected;
   gRetries = 0;
   WiFi.setSleep(false);   // el driver puede reactivarlo al reconectar
@@ -183,6 +240,29 @@ void loop() {
     case State::Portal:
       gDns.processNextRequest();
       gPortal.handleClient();
+      if (now - gPortalSince > PORTAL_TIMEOUT_MS) {
+        LOGL("[net] timeout del portal; reintentando STA");
+        stopPortal();
+        WiFi.softAPdisconnect(true);
+        WiFi.mode(WIFI_STA);
+        WiFi.setHostname(cfg::get().hostname);
+        WiFi.begin(cfg::get().ssid, cfg::get().pass);
+        gState = State::Connecting;
+        gSince = now;
+        gRetries = 0;
+      }
+      break;
+
+    case State::Failed:
+      if (now - gSince > 5000) {
+        LOGL("[net] reintentando STA tras fallo de AP");
+        WiFi.mode(WIFI_STA);
+        WiFi.setHostname(cfg::get().hostname);
+        WiFi.begin(cfg::get().ssid, cfg::get().pass);
+        gState = State::Connecting;
+        gSince = now;
+        gRetries = 0;
+      }
       break;
 
     default:

@@ -15,6 +15,7 @@
 #include "log.h"
 
 static uint32_t lastHttpTry = 0;
+static IPAddress lastIp;
 
 void setup() {
   Serial.begin(115200);
@@ -60,8 +61,18 @@ void setup() {
 void loop() {
   net::loop();
 
-  if (net::connected() && !httpd::started()) {
-    if (millis() - lastHttpTry > 2000) {
+  // El portal usa el puerto 80: el API debe haberse cerrado antes.
+  if (net::state() == net::State::Portal && httpd::started()) {
+    httpd::stop();
+  }
+
+  if (net::connected()) {
+    IPAddress ip = net::ip();
+    if (httpd::started() && ip != lastIp) {
+      LOGL("[http] IP cambió, reiniciando servidores");
+      httpd::stop();
+    }
+    if (!httpd::started() && millis() - lastHttpTry > 2000) {
       lastHttpTry = millis();
       if (httpd::begin()) {
         LOGF("[http] listo en http://%s/\n", net::ip().toString().c_str());
@@ -69,6 +80,7 @@ void loop() {
         LOGF("[http] error: %s\n", httpd::lastError());
       }
     }
+    lastIp = ip;
   }
 
   if (cfg::get().otaArduino && net::connected()) {
