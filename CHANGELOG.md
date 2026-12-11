@@ -25,6 +25,8 @@ Todas las versiones relevantes de **esp32cam-newcore**.
   métricas, revisión de config) con temporales por invocación y sin `bash -c`.
 - `ota.sh` valida archivo, magic ESP32 y tamaño de ranura; usa timeouts separados
   y devuelve error ante fallo de red, HTTP distinto de 200 o respuesta no OK.
+- El control heredado `/control` usa un parser entero estricto: rechaza sufijos,
+  espacios y prefijos no numéricos.
 
 ### Corregido
 

@@ -17,6 +17,9 @@
 #include <Update.h>
 #include <sys/socket.h>
 #include <esp_ota_ops.h>
+#include <cerrno>
+#include <climits>
+#include <cstdlib>
 #include <cstring>
 #include "log.h"
 
@@ -231,6 +234,25 @@ static char* readBody(httpd_req_t* req, int* outLen) {
   buf[received] = '\0';
   *outLen = received;
   return buf;
+}
+
+// Acepta solo un entero decimal completo (sin prefijos, sufijos ni espacios).
+static bool parseStrictInt(const char* s, int* out) {
+  if (!s || !*s || !out) return false;
+  const char* p = s;
+  if (*p == '-') p++;
+  if (!*p) return false;
+  for (; *p; p++) {
+    if (*p < '0' || *p > '9') return false;
+  }
+
+  errno = 0;
+  char* end = nullptr;
+  long v = strtol(s, &end, 10);
+  if (errno != 0 || end == s || *end != '\0') return false;
+  if (v < INT_MIN || v > INT_MAX) return false;
+  *out = (int)v;
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -637,7 +659,10 @@ static esp_err_t controlHandler(httpd_req_t* req) {
     return badRequest(req, "faltan var o val");
   }
 
-  int value = atoi(val);
+  int value = 0;
+  if (!parseStrictInt(val, &value))
+    return badRequest(req, "val no es un entero");
+
   if (!cfg::applyVar(var, value)) {
     if (!camera::applyLiveVar(var, value)) {
       return badRequest(req, "variable o valor no valido");
