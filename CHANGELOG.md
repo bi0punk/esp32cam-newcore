@@ -29,6 +29,10 @@ Todas las versiones relevantes de **esp32cam-newcore**.
 - Eventos de movimiento en cola acotada (8) con `boot_id`, `seq`, `uptime_ms` y
   `ts`; TTL 30 s y descarte del más antiguo al llenarse. `queued` y `dropped`
   se publican en estado y métricas.
+- OTA en tarea asíncrona: el API sigue atendiendo durante la subida, el segundo
+  intento recibe `503`, se valida ranura, tamaño, magic ESP32 y `sha256`
+  opcional (`X-Firmware-SHA256`). Estado y progreso visibles en `status.ota`;
+  `ota.sh` calcula y verifica el hash.
 - Los rechazos del stream (`too many clients`/`no slots`) devuelven JSON válido
   completo. Si FrameHub no puede crear todos sus recursos, los libera y arranca
   sin streams en lugar de quedar a medias.
