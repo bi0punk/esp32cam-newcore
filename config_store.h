@@ -13,9 +13,13 @@ void      loop();            // persiste si hay cambios y pasó el debounce
 void      factoryReset();
 const char* versionTag();   // etiqueta de la versión de configuración
 uint16_t    boots();        // contador de arranques
+uint32_t    revision();     // revisión durable actual
+bool        dirty();        // hay cambios pendientes de persistir
+bool        storageOk();    // último acceso a NVS correcto
 
-// Publica una copia ya validada y la marca para persistir.
-void replace(const Data& d);
+// Publica y persiste una copia ya validada. Devuelve false si la escritura
+// o su verificación fallan; en ese caso conserva la revisión anterior.
+bool replace(const Data& d);
 
 // Equivalentes sobre la configuración global (consola, MQTT).
 bool applyVar(const char* var, int value);

@@ -8,6 +8,11 @@ Todas las versiones relevantes de **esp32cam-newcore**.
 
 - Validación de configuración separada en `config_validate.*` (sin Arduino ni
   NVS) y tests host ejecutados en CI (`host-tests`).
+- Persistencia versionada en NVS con doble registro (`cfgA`/`cfgB`), CRC32 y
+  verificación de escritura. La configuración v1 se migra automáticamente y sus
+  claves se conservan como respaldo para rollback.
+- Respuestas de configuración con `config_revision`, `persisted`,
+  `apply_status` y `storage_ok`.
 
 ### Corregido
 
@@ -19,6 +24,9 @@ Todas las versiones relevantes de **esp32cam-newcore**.
   incluye el campo culpable.
 - Rangos de configuración unificados entre valores por defecto, API y consola;
   documentación de `quality`, `ssid` y `pass` alineada con el código.
+- `save()` ya no devuelve éxito sin comprobar la NVS. Un fallo de escritura o de
+  verificación conserva la revisión anterior y la API responde `500` sin
+  anunciar reinicio.
 
 ## [2.0.0] — 2026-12-07
 
