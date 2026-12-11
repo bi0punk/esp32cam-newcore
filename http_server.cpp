@@ -385,6 +385,8 @@ static void addConfigJson(JsonDocument& d) {
   o["config_revision"]  = cfg::revision();
   o["persisted"]        = !cfg::dirty();
   o["storage_ok"]       = cfg::storageOk();
+  o["config_source"]    = cfg::sourceName();
+  o["legacy_backup"]    = cfg::legacyBackup();
 }
 
 // ---------------------------------------------------------------------------
