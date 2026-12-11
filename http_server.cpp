@@ -1015,7 +1015,6 @@ static void streamTask(void* arg) {
     }
   }
 
-  led::streamEnded();
   hub::unsubscribe(id);
   httpd_req_async_handler_complete(req);
   free(ctx);
@@ -1062,10 +1061,7 @@ static esp_err_t streamHandler(httpd_req_t* req) {
   ctx->req = copy;
   ctx->id  = id;
 
-  led::streamStarted();
-
   if (xTaskCreatePinnedToCore(streamTask, "mjpeg", 8192, ctx, 5, nullptr, 1) != pdPASS) {
-    led::streamEnded();
     hub::unsubscribe(id);
     httpd_req_async_handler_complete(copy);
     free(ctx);
