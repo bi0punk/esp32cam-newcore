@@ -69,8 +69,9 @@ static void scheduleRetry(State state) {
   }
 }
 
-static camera_config_t buildConfig() {
+static camera_config_t buildConfig(int fsOverride = -1) {
   cfg::Data& c = cfg::get();
+  int framesize = (fsOverride >= 0) ? fsOverride : (int)c.framesize;
 
   camera_config_t config;
   memset(&config, 0, sizeof(config));
@@ -95,7 +96,7 @@ static camera_config_t buildConfig() {
   config.pin_reset    = RESET_GPIO_NUM;
   config.xclk_freq_hz = 20000000;
   config.pixel_format = PIXFORMAT_JPEG;
-  config.frame_size   = (framesize_t)c.framesize;
+  config.frame_size   = (framesize_t)framesize;
   config.jpeg_quality = c.quality;
   config.fb_count     = 1;
   config.fb_location  = CAMERA_FB_IN_DRAM;
@@ -109,13 +110,14 @@ static camera_config_t buildConfig() {
   return config;
 }
 
-static bool applySensorSettings() {
+static bool applySensorSettings(int fsOverride = -1) {
   sensor_t* s = esp_camera_sensor_get();
   if (!s) return false;
   cfg::Data& c = cfg::get();
+  int framesize = (fsOverride >= 0) ? fsOverride : (int)c.framesize;
 
   bool ok = true;
-  if (s->set_framesize(s, (framesize_t)c.framesize) != 0) ok = false;
+  if (s->set_framesize(s, (framesize_t)framesize) != 0) ok = false;
   if (s->set_quality(s, c.quality) != 0) ok = false;
   if (s->set_brightness(s, c.brightness) != 0) ok = false;
   if (s->set_contrast(s, c.contrast) != 0) ok = false;
@@ -124,7 +126,7 @@ static bool applySensorSettings() {
   if (s->set_vflip(s, c.vflip ? 1 : 0) != 0) ok = false;
 
   if (ok) {
-    gEffectiveFramesize = c.framesize;
+    gEffectiveFramesize = framesize;
     gEffectiveQuality   = c.quality;
   }
   return ok;
@@ -145,10 +147,10 @@ static bool probe() {
   return ok;
 }
 
-static bool beginInternal() {
+static bool beginInternal(int fsOverride = -1) {
   gReady = false;
 
-  camera_config_t config = buildConfig();
+  camera_config_t config = buildConfig(fsOverride);
   esp_err_t err = esp_camera_init(&config);
   if (err == ESP_OK) {
     if (!probe()) {
@@ -180,7 +182,7 @@ static bool beginInternal() {
     }
   }
 
-  bool settingsOk = applySensorSettings();
+  bool settingsOk = applySensorSettings(fsOverride);
   if (settingsOk) gError[0] = '\0';
   else setError("ajuste de sensor rechazado");
 
@@ -318,21 +320,65 @@ void release(camera_fb_t* fb) {
 }
 
 bool applyConfig() {
-  if (!gReady || !gInitMux) return false;
-  if (xSemaphoreTake(gInitMux, pdMS_TO_TICKS(500)) != pdTRUE) return false;
-  bool ok = false;
-  if (gReady) {
-    ok = applySensorSettings();
-    if (!ok) {
-      setError("aplicación de ajustes de sensor falló");
-      gFailures++;
-    } else {
+  if (!gInitMux) return false;
+  if (xSemaphoreTake(gInitMux, pdMS_TO_TICKS(1500)) != pdTRUE) return false;
+
+  if (!gReady) {
+    xSemaphoreGive(gInitMux);
+    return false;
+  }
+
+  int requested = (int)cfg::get().framesize;
+  if (requested == gEffectiveFramesize) {
+    bool ok = applySensorSettings();
+    if (ok) {
       sensor_t* s = esp_camera_sensor_get();
       if (s) gSensor = s->status;
+    } else {
+      setError("aplicación de ajustes de sensor falló");
+      gFailures++;
     }
+    xSemaphoreGive(gInitMux);
+    return ok;
   }
+
+  int previous = gEffectiveFramesize;
+  bool wasReady = gReady;
+  gState = State::Recovering;
+  gReady = false;
+
+  uint32_t t0 = millis();
+  while (activeCaptures() > 0 && millis() - t0 < 3000) {
+    delay(10);
+  }
+  if (activeCaptures() > 0) {
+    setError("cambio de resolución abortado: capturas activas");
+    gState = wasReady ? State::Ready : State::Degraded;
+    gReady = wasReady;
+    xSemaphoreGive(gInitMux);
+    return false;
+  }
+
+  LOGF("[cam] cambiando resolución %d -> %d", previous, requested);
+  esp_camera_deinit();
+  delay(100);
+  bool ok = beginInternal(requested);
+  if (!ok || gEffectiveFramesize != requested) {
+    LOGF("[cam] resolución %d rechazada; restaurando %d", requested, previous);
+    bool recovered = beginInternal(previous);
+    if (!recovered) {
+      xSemaphoreGive(gInitMux);
+      return false;
+    }
+    setError("resolución solicitada rechazada; perfil anterior restaurado");
+    hub::invalidateSnapshot();
+    xSemaphoreGive(gInitMux);
+    return false;
+  }
+
+  hub::invalidateSnapshot();
   xSemaphoreGive(gInitMux);
-  return ok;
+  return true;
 }
 
 enum LiveVarId : uint8_t {

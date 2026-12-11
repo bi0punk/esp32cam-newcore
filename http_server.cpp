@@ -595,20 +595,23 @@ static esp_err_t apiConfigPost(httpd_req_t* req) {
     }
   }
 
+  bool applied = true;
   if (configTouched) {
-    camera::applyConfig();
+    applied = camera::applyConfig();
     hub::invalidateSnapshot();
     led::setIntensity(cfg::get().ledIntensity);
     led::setEnabled(cfg::get().ledEnabled);
   }
   if (mqttTouched) mqtt::restart();
 
+  camera::Status cs = camera::status();
   JsonDocument r;
   r["ok"] = true;
   r["reboot_required"] = reboot;
   r["config_revision"] = cfg::revision();
   r["persisted"] = persisted;
-  r["apply_status"] = liveOk ? "applied" : "degraded";
+  r["apply_status"] = (persisted && applied && liveOk) ? "applied" : "degraded";
+  r["framesize_effective"] = cs.framesize;
   return sendJson(req, r);
 }
 
@@ -668,12 +671,13 @@ static esp_err_t controlHandler(httpd_req_t* req) {
   if (!parseStrictInt(val, &value))
     return badRequest(req, "val no es un entero");
 
+  bool applied = true;
   if (!cfg::applyVar(var, value)) {
     if (!camera::applyLiveVar(var, value)) {
       return badRequest(req, "variable o valor no valido");
     }
   } else {
-    camera::applyConfig();
+    applied = camera::applyConfig();
     hub::invalidateSnapshot();
     led::setIntensity(cfg::get().ledIntensity);
     led::setEnabled(cfg::get().ledEnabled);
@@ -684,6 +688,7 @@ static esp_err_t controlHandler(httpd_req_t* req) {
   d["ok"] = true;
   d["var"] = var;
   d["val"] = value;
+  d["apply_status"] = applied ? "applied" : "degraded";
   return sendJson(req, d);
 }
 
