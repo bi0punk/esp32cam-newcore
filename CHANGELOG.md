@@ -33,6 +33,10 @@ Todas las versiones relevantes de **esp32cam-newcore**.
   intento recibe `503`, se valida ranura, tamaño, magic ESP32 y `sha256`
   opcional (`X-Firmware-SHA256`). Estado y progreso visibles en `status.ota`;
   `ota.sh` calcula y verifica el hash.
+- Equipos nuevos usan base MQTT y nombre únicos derivados de la MAC
+  (`esp32cam-XXXXXX`); los migrados conservan su base. `status.mqtt` publica
+  `base`/`client_id` y se añade la guía `docs/HA_MIGRATION.md` para separar
+  cámaras y limpiar descubrimiento retenido.
 - Los rechazos del stream (`too many clients`/`no slots`) devuelven JSON válido
   completo. Si FrameHub no puede crear todos sus recursos, los libera y arranca
   sin streams en lugar de quedar a medias.

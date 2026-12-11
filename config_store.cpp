@@ -34,6 +34,22 @@ static char* copyStr(char* dst, size_t dstLen, const String& src) {
   return dst;
 }
 
+// Identidad MQTT única para equipos nuevos. Las configuraciones migradas
+// conservan su base personalizada (por ejemplo, "esp32cam").
+static String uniqueMqttBase() {
+  char buf[32];
+  uint32_t mac = (uint32_t)ESP.getEfuseMac();
+  snprintf(buf, sizeof(buf), "esp32cam-%06X", (unsigned)(mac & 0xFFFFFF));
+  return String(buf);
+}
+
+static String uniqueMqttName() {
+  char buf[32];
+  uint32_t mac = (uint32_t)ESP.getEfuseMac();
+  snprintf(buf, sizeof(buf), "ESP32-CAM-%04X", (unsigned)(mac & 0xFFFF));
+  return String(buf);
+}
+
 static void defaults() {
   memset(&g, 0, sizeof(g));
   copyStr(g.ssid,     sizeof(g.ssid),     DEF_WIFI_SSID);
@@ -59,10 +75,10 @@ static void defaults() {
   g.mqttPort     = 1883;
   g.mqttUser[0]  = '\0';
   g.mqttPass[0]  = '\0';
-  copyStr(g.mqttBase, sizeof(g.mqttBase), "esp32cam");
+  copyStr(g.mqttBase, sizeof(g.mqttBase), uniqueMqttBase());
   g.mqttDisc     = true;
   copyStr(g.mqttDiscPrefix, sizeof(g.mqttDiscPrefix), "homeassistant");
-  copyStr(g.mqttDevName, sizeof(g.mqttDevName), "ESP32-CAM");
+  copyStr(g.mqttDevName, sizeof(g.mqttDevName), uniqueMqttName());
   g.mqttSnapInterval = 0;
   g.motionEnabled    = false;
   g.motionSensitivity = 60;
@@ -85,9 +101,9 @@ static void clampValues(Data& d) {
   if (d.authUser[0] == '\0') copyStr(d.authUser, sizeof(d.authUser), DEF_AUTH_USER);
   if (d.apPass[0]   == '\0') copyStr(d.apPass,   sizeof(d.apPass),   DEF_AP_PASS);
   if (d.mqttHost[0] == '\0') copyStr(d.mqttHost, sizeof(d.mqttHost), "192.168.1.33");
-  if (d.mqttBase[0] == '\0') copyStr(d.mqttBase, sizeof(d.mqttBase), "esp32cam");
+  if (d.mqttBase[0] == '\0') copyStr(d.mqttBase, sizeof(d.mqttBase), uniqueMqttBase());
   if (d.mqttDiscPrefix[0] == '\0') copyStr(d.mqttDiscPrefix, sizeof(d.mqttDiscPrefix), "homeassistant");
-  if (d.mqttDevName[0] == '\0') copyStr(d.mqttDevName, sizeof(d.mqttDevName), "ESP32-CAM");
+  if (d.mqttDevName[0] == '\0') copyStr(d.mqttDevName, sizeof(d.mqttDevName), uniqueMqttName());
   if (d.mqttPort == 0) d.mqttPort = 1883;
   if (d.motionSensitivity < MOTION_SENS_MIN || d.motionSensitivity > MOTION_SENS_MAX)
     d.motionSensitivity = 60;

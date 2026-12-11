@@ -432,6 +432,8 @@ static void addSystemStatus(JsonDocument& d) {
   m["connected"] = mq.connected;
   m["host"]      = cfg::get().mqttHost;
   m["port"]      = cfg::get().mqttPort;
+  m["base"]      = cfg::get().mqttBase;
+  m["client_id"] = mqtt::clientId();
   m["boot_id"]   = mq.bootId;
   m["event_seq"] = mq.eventSeq;
   m["queued"]    = mq.queued;
@@ -1170,6 +1172,8 @@ static esp_err_t apiHealthHandler(httpd_req_t* req) {
   m["enabled"] = mq.enabled;
   m["running"] = mq.running;
   m["connected"] = mq.connected;
+  m["client_id"] = mqtt::clientId();
+  m["base"] = cfg::get().mqttBase;
   m["queued"] = mq.queued;
   m["dropped"] = mq.dropped;
   m["optional"] = true;

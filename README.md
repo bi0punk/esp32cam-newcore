@@ -168,6 +168,11 @@ Topics:
 | `<base>/snapshot` | JPEG bajo demanda (o cada `mqttSnapInterval` s) |
 | `<base>/cmd` | Comandos JSON |
 
+Un equipo nuevo usa una base única `esp32cam-XXXXXX`; los equipos migrados
+conservan su base anterior. Si dos cámaras comparten base, seguir
+[docs/HA_MIGRATION.md](docs/HA_MIGRATION.md). Los eventos incluyen `boot_id`,
+`seq` y `uptime_ms` para deduplicar en el receptor.
+
 Comandos:
 
 ```bash
