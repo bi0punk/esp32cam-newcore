@@ -23,6 +23,12 @@ Todas las versiones relevantes de **esp32cam-newcore**.
 - Herramienta `tools/resistance.py` para ventanas de 24/72 h con stream,
   snapshots, LED, cortes de red opcionales, CSV de muestras, resumen y criterios
   de parada. Guía en `docs/RESISTANCE.md`.
+- MQTT pasa a una tarea propia: conexión, callbacks, publicación y reinicio por
+  cambio de configuración viven en el mismo contexto. `restart()` solo marca la
+  bandera y el estado `running/connected` se publica por valor.
+- Eventos de movimiento en cola acotada (8) con `boot_id`, `seq`, `uptime_ms` y
+  `ts`; TTL 30 s y descarte del más antiguo al llenarse. `queued` y `dropped`
+  se publican en estado y métricas.
 - Los rechazos del stream (`too many clients`/`no slots`) devuelven JSON válido
   completo. Si FrameHub no puede crear todos sus recursos, los libera y arranca
   sin streams en lugar de quedar a medias.

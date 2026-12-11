@@ -197,9 +197,15 @@ Topics por defecto (`mqttBase = esp32cam`):
 | `esp32cam/availability` | `online` / `offline` (LWT, retained) |
 | `esp32cam/state` | JSON de estado (retained, cada 10 s) |
 | `esp32cam/snapshot` | JPEG (bajo demanda o cada `mqttSnapInterval`) |
-| `esp32cam/event` | `{"motion":true,"ratio":N,"ts":S}` |
+| `esp32cam/event` | `{"motion":true,"ratio":N,"ts":S,"uptime_ms":MS,"boot_id":ID,"seq":N}` |
 | `esp32cam/motion` | `ON` (Home Assistant lo apaga a los 10 s) |
 | `esp32cam/cmd` | comandos JSON |
+
+La conexión, callbacks y publicaciones corren en una tarea MQTT propia. Cambiar
+host, base o credenciales reinicia el cliente desde esa tarea. Los eventos usan
+una cola de 8 con TTL de 30 s; al llenarse se descarta el más antiguo. El estado
+`mqtt` publica `running`, `connected`, `boot_id`, `event_seq`, `queued` y
+`dropped`, también expuestos en `/api/v1/metrics`.
 
 Comandos:
 

@@ -11,11 +11,36 @@
 #include <WiFi.h>
 #include <PubSubClient.h>
 #include <ArduinoJson.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <esp_task_wdt.h>
+#include <esp_random.h>
 
 namespace mqtt {
 
 static WiFiClient   gNet;
 static PubSubClient gClient(gNet);
+
+static TaskHandle_t gTask = nullptr;
+static volatile bool gTaskRunning = false;
+static volatile bool gConnected = false;
+static volatile bool gRestartRequested = false;
+static volatile uint32_t gBootId = 0;
+static volatile uint32_t gEventSeq = 0;
+static volatile uint32_t gDropped = 0;
+
+struct PendingEvent {
+  uint32_t uptime;
+  uint32_t seq;
+  uint8_t  ratio;
+};
+static constexpr int EVENT_QUEUE = 8;
+static constexpr uint32_t EVENT_TTL_MS = 30000;
+static PendingEvent gEventQ[EVENT_QUEUE];
+static volatile uint8_t gEventHead = 0;
+static volatile uint8_t gEventTail = 0;
+static volatile uint8_t gEventCount = 0;
+static portMUX_TYPE gEventMux = portMUX_INITIALIZER_UNLOCKED;
 
 static char     gClientId[32];
 static char     gTopicAvail[64];
@@ -29,10 +54,7 @@ static uint32_t gLastTry = 0;
 static uint32_t gLastState = 0;
 static uint32_t gLastSnap = 0;
 static uint32_t gRebootAt = 0;
-static bool     gWasEnabled = false;
-static volatile bool    gPendingEvent = false;
 static volatile bool    gPendingSnap  = false;
-static volatile uint8_t gEventRatio   = 0;
 
 static constexpr uint16_t MQTT_BUF = 32768;
 static constexpr uint32_t RECONNECT_MS = 5000;
@@ -422,104 +444,185 @@ static bool tryConnect() {
   return true;
 }
 
+static void taskLoop(void*) {
+  if (esp_task_wdt_add(nullptr) != ESP_OK) {
+    LOGL("[mqtt] no se pudo suscribir al watchdog");
+  }
+  gTaskRunning = true;
+
+  for (;;) {
+    esp_task_wdt_reset();
+
+    if (gRestartRequested) {
+      gRestartRequested = false;
+      if (gClient.connected()) {
+        gClient.publish(gTopicAvail, "offline", true);
+        gClient.disconnect();
+      }
+      gConnected = false;
+      gLastTry = 0;
+      gLastState = 0;
+      gLastSnap = 0;
+      buildTopics();
+      gError[0] = '\0';
+      LOGL("[mqtt] reiniciado por cambio de configuración");
+    }
+
+    if (!cfg::get().mqttEnabled) {
+      if (gClient.connected()) {
+        gClient.publish(gTopicAvail, "offline", true);
+        gClient.disconnect();
+      }
+      gConnected = false;
+      vTaskDelay(pdMS_TO_TICKS(500));
+      continue;
+    }
+
+    if (!net::connected()) {
+      if (gClient.connected()) gClient.disconnect();
+      gConnected = false;
+      vTaskDelay(pdMS_TO_TICKS(500));
+      continue;
+    }
+
+    if (!gClient.connected()) {
+      gConnected = false;
+      if (millis() - gLastTry < RECONNECT_MS) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+        continue;
+      }
+      gLastTry = millis();
+      buildTopics();
+      tryConnect();
+      gConnected = gClient.connected();
+      vTaskDelay(pdMS_TO_TICKS(50));
+      continue;
+    }
+
+    gConnected = true;
+    gClient.loop();
+
+    for (;;) {
+      PendingEvent e;
+      bool have = false;
+      portENTER_CRITICAL(&gEventMux);
+      if (gEventCount > 0) {
+        e = gEventQ[gEventTail];
+        gEventTail = (gEventTail + 1) % EVENT_QUEUE;
+        gEventCount--;
+        have = true;
+      }
+      portEXIT_CRITICAL(&gEventMux);
+      if (!have) break;
+
+      if (millis() - e.uptime > EVENT_TTL_MS) {
+        gDropped++;
+        LOGF("[mqtt] evento expirado seq=%lu", (unsigned long)e.seq);
+        continue;
+      }
+
+      JsonDocument ev;
+      ev["motion"] = true;
+      ev["ratio"]  = e.ratio;
+      ev["ts"]     = e.uptime / 1000;
+      ev["uptime_ms"] = e.uptime;
+      ev["boot_id"]   = gBootId;
+      ev["seq"]       = e.seq;
+      String out;
+      serializeJson(ev, out);
+      gClient.publish(gTopicEvent, out.c_str(), false);
+      gClient.publish(gTopicMotion, "ON", false);
+      LOGF("[mqtt] evento publicado seq=%lu (%u%%)", (unsigned long)e.seq, e.ratio);
+    }
+
+    if (gPendingSnap) {
+      gPendingSnap = false;
+      publishSnapshot();
+    }
+
+    if (millis() - gLastState >= STATE_MS) {
+      publishState();
+    }
+
+    if (cfg::get().mqttSnapInterval > 0 &&
+        millis() - gLastSnap >= (uint32_t)cfg::get().mqttSnapInterval * 1000UL) {
+      gLastSnap = millis();
+      publishSnapshot();
+    }
+
+    if (gRebootAt && (int32_t)(millis() - gRebootAt) >= 0) {
+      gRebootAt = 0;
+      LOGL("[mqtt] reinicio solicitado");
+      delay(100);
+      ESP.restart();
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+}
+
 void begin() {
   uint32_t mac = (uint32_t)ESP.getEfuseMac();
   snprintf(gClientId, sizeof(gClientId), "esp32cam-%06X", (unsigned)(mac & 0xFFFFFF));
+  gBootId = esp_random();
 
   buildTopics();
   if (!gClient.setBufferSize(MQTT_BUF)) {
     LOGF("[mqtt] no se pudo reservar el buffer de %u bytes", (unsigned)MQTT_BUF);
   }
+  gClient.setSocketTimeout(5);
   gClient.setCallback(onMessage);
-  LOGF("[mqtt] cliente %s, buffer %u", gClientId, (unsigned)MQTT_BUF);
-  gWasEnabled = cfg::get().mqttEnabled;
-}
 
-void restart() {
-  if (gClient.connected()) {
-    gClient.publish(gTopicAvail, "offline", true);
-    gClient.disconnect();
-  }
-  gLastTry = 0;
-  gLastState = 0;
-  gLastSnap = 0;
-  buildTopics();
-  gError[0] = '\0';
-  LOGF("[mqtt] reiniciado por cambio de configuración");
-}
-
-void loop() {
-  cfg::Data& c = cfg::get();
-
-  if (!c.mqttEnabled) {
-    if (gWasEnabled && gClient.connected()) {
-      gClient.publish(gTopicAvail, "offline", true);
-      gClient.disconnect();
-    }
-    gWasEnabled = false;
+  BaseType_t ok = xTaskCreatePinnedToCore(taskLoop, "mqtt", 8192, nullptr, 2, &gTask, 1);
+  if (ok != pdPASS) {
+    snprintf(gError, sizeof(gError), "no se pudo crear la tarea");
+    gTaskRunning = false;
+    LOGF("[mqtt] %s", gError);
     return;
   }
-  gWasEnabled = true;
-
-  if (!net::connected()) return;
-
-  if (!gClient.connected()) {
-    if (millis() - gLastTry < RECONNECT_MS) return;
-    gLastTry = millis();
-    buildTopics();
-    tryConnect();
-    return;
-  }
-
-  gClient.loop();
-
-  if (gPendingEvent) {
-    gPendingEvent = false;
-    JsonDocument ev;
-    ev["motion"] = true;
-    ev["ratio"]  = gEventRatio;
-    ev["ts"]     = millis() / 1000;
-    String out;
-    serializeJson(ev, out);
-    gClient.publish(gTopicEvent, out.c_str(), false);
-    gClient.publish(gTopicMotion, "ON", false);
-    LOGF("[mqtt] evento publicado (%u%%)", gEventRatio);
-  }
-
-  if (gPendingSnap) {
-    gPendingSnap = false;
-    publishSnapshot();
-  }
-
-  if (millis() - gLastState >= STATE_MS) {
-    publishState();
-  }
-
-  if (c.mqttSnapInterval > 0 &&
-      millis() - gLastSnap >= (uint32_t)c.mqttSnapInterval * 1000UL) {
-    gLastSnap = millis();
-    publishSnapshot();
-  }
-
-  if (gRebootAt && (int32_t)(millis() - gRebootAt) >= 0) {
-    gRebootAt = 0;
-    LOGF("[mqtt] reinicio solicitado");
-    delay(100);
-    ESP.restart();
-  }
+  LOGF("[mqtt] tarea iniciada; cliente %s, buffer %u", gClientId, (unsigned)MQTT_BUF);
 }
+
+void loop() {}
+
+void restart() { gRestartRequested = true; }
 
 void requestEvent(uint8_t ratio) {
-  gEventRatio = ratio;
-  gPendingEvent = true;
+  PendingEvent e{millis(), 0, ratio};
+  portENTER_CRITICAL(&gEventMux);
+  e.seq = ++gEventSeq;
+  if (gEventCount >= EVENT_QUEUE) {
+    // Cola llena: se descarta el más antiguo y se conserva el reciente.
+    gEventTail = (gEventTail + 1) % EVENT_QUEUE;
+    gEventCount--;
+    gDropped++;
+  }
+  gEventQ[gEventHead] = e;
+  gEventHead = (gEventHead + 1) % EVENT_QUEUE;
+  gEventCount++;
+  portEXIT_CRITICAL(&gEventMux);
 }
 
 void requestSnapshot() {
   gPendingSnap = true;
 }
 
-bool connected() { return gClient.connected(); }
+bool connected() { return gConnected; }
 bool enabled() { return cfg::get().mqttEnabled; }
 const char* lastError() { return gError; }
+
+Stats stats() {
+  Stats s;
+  s.running = gTaskRunning;
+  s.connected = gConnected;
+  s.enabled = cfg::get().mqttEnabled;
+  s.bootId = gBootId;
+  s.eventSeq = gEventSeq;
+  s.queued = gEventCount;
+  s.dropped = gDropped;
+  strncpy(s.error, gError, sizeof(s.error) - 1);
+  s.error[sizeof(s.error) - 1] = '\0';
+  return s;
+}
 
 }  // namespace mqtt
