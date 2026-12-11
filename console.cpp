@@ -27,18 +27,18 @@ static void help() {
 
 static void printStatus() {
   cfg::Data& c = cfg::get();
-  sensor_t*  s = camera::sensor();
+  camera::Status cs = camera::status();
   LOGL();
   LOGF("fw=%s  uptime=%lus  heap=%uKB  psram=%uKB\n",
                 FW_VERSION, millis() / 1000, ESP.getFreeHeap() / 1024,
                 ESP.getFreePsram() / 1024);
   LOGF("net=%s  ip=%s  rssi=%d  host=%s\n",
                 net::stateName(), net::ip().toString().c_str(), net::rssi(), c.hostname);
-  LOGF("camera=%s  pid=0x%02x  fs=%u  q=%u  frames=%lu  fallos=%d  clientes=%d\n",
-                camera::ready() ? "ok" : camera::lastError(),
-                s ? (int)s->id.PID : -1, c.framesize, c.quality,
-                (unsigned long)camera::totalFrames(), camera::failures(),
-                led::streamClients());
+  LOGF("camera=%s/%s  pid=0x%02x  fs=%u->%d  q=%u->%d  frames=%lu  fallos=%d  gen=%lu  retry=%lums  clientes=%d\n",
+                cs.ready ? "ok" : "degraded", camera::stateName(cs.state), cs.pid,
+                c.framesize, cs.framesize, c.quality, cs.quality,
+                (unsigned long)cs.frames, cs.failures, (unsigned long)cs.generation,
+                (unsigned long)cs.nextRetryInMs, led::streamClients());
   LOGF("cfg=%s rev=%u legacy=%d dirty=%d\n", cfg::sourceName(),
                 (unsigned)cfg::revision(), (int)cfg::legacyBackup(), (int)cfg::dirty());
   if (c.ledIntensity > 0) LOGF("led=%u (manual=%d)\n", c.ledIntensity, c.ledEnabled);

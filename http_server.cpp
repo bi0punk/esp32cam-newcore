@@ -260,13 +260,20 @@ static bool parseStrictInt(const char* s, int* out) {
 // ---------------------------------------------------------------------------
 static void fillCameraStatus(JsonObject o) {
   cfg::Data& c = cfg::get();
-  sensor_t* s = camera::sensor();
+  camera::Status cs = camera::status();
 
-  o["ready"]    = camera::ready();
-  o["pid"]      = s ? (int)s->id.PID : -1;
-  o["frames"]   = camera::totalFrames();
-  o["failures"] = camera::failures();
-  o["error"]    = camera::lastError();
+  o["ready"]    = cs.ready;
+  o["state"]    = camera::stateName(cs.state);
+  o["pid"]      = cs.pid;
+  o["frames"]   = cs.frames;
+  o["failures"] = cs.failures;
+  o["error"]    = cs.error;
+  o["generation"]    = cs.generation;
+  o["next_retry_ms"] = cs.nextRetryInMs;
+  o["psram"]         = cs.psram;
+  o["fb_count"]      = cs.fbCount;
+  o["framesize_effective"] = cs.framesize;
+  o["quality_effective"]   = cs.quality;
 
   o["framesize"]  = c.framesize;
   o["quality"]    = c.quality;
@@ -279,26 +286,24 @@ static void fillCameraStatus(JsonObject o) {
   o["led_enabled"]   = c.ledEnabled;
   o["led_on"]        = led::isOn();
 
-  if (s) {
-    auto& st = s->status;
-    o["special_effect"] = st.special_effect;
-    o["wb_mode"]        = st.wb_mode;
-    o["awb"]            = st.awb;
-    o["awb_gain"]       = st.awb_gain;
-    o["aec"]            = st.aec;
-    o["aec2"]           = st.aec2;
-    o["ae_level"]       = st.ae_level;
-    o["aec_value"]      = st.aec_value;
-    o["agc"]            = st.agc;
-    o["agc_gain"]       = st.agc_gain;
-    o["gainceiling"]    = st.gainceiling;
-    o["bpc"]            = st.bpc;
-    o["wpc"]            = st.wpc;
-    o["raw_gma"]        = st.raw_gma;
-    o["lenc"]           = st.lenc;
-    o["dcw"]            = st.dcw;
-    o["colorbar"]       = st.colorbar;
-  }
+  auto& st = cs.sensor;
+  o["special_effect"] = st.special_effect;
+  o["wb_mode"]        = st.wb_mode;
+  o["awb"]            = st.awb;
+  o["awb_gain"]       = st.awb_gain;
+  o["aec"]            = st.aec;
+  o["aec2"]           = st.aec2;
+  o["ae_level"]       = st.ae_level;
+  o["aec_value"]      = st.aec_value;
+  o["agc"]            = st.agc;
+  o["agc_gain"]       = st.agc_gain;
+  o["gainceiling"]    = st.gainceiling;
+  o["bpc"]            = st.bpc;
+  o["wpc"]            = st.wpc;
+  o["raw_gma"]        = st.raw_gma;
+  o["lenc"]           = st.lenc;
+  o["dcw"]            = st.dcw;
+  o["colorbar"]       = st.colorbar;
 }
 
 static const char* resetReasonStr(int r) {
@@ -795,7 +800,8 @@ static esp_err_t metricsHandler(httpd_req_t* req) {
   if (!authorized(req)) return deny(req);
 
   hub::Stats h = hub::stats();
-  char buf[1400];
+  camera::Status cs = camera::status();
+  char buf[1600];
   int n = snprintf(buf, sizeof(buf),
     "# HELP esp32cam_uptime_seconds Tiempo desde el arranque\n"
     "# TYPE esp32cam_uptime_seconds gauge\n"
@@ -808,6 +814,9 @@ static esp_err_t metricsHandler(httpd_req_t* req) {
     "esp32cam_psram_free_bytes %u\n"
     "esp32cam_rssi_dbm %d\n"
     "esp32cam_camera_ready %d\n"
+    "esp32cam_camera_state_info{state=\"%s\"} 1\n"
+    "esp32cam_camera_generation %lu\n"
+    "esp32cam_camera_next_retry_ms %lu\n"
     "esp32cam_camera_frames_total %lu\n"
     "esp32cam_camera_failures %d\n"
     "esp32cam_hub_fps %u\n"
@@ -819,8 +828,9 @@ static esp_err_t metricsHandler(httpd_req_t* req) {
     (unsigned long)(millis() / 1000), cfg::boots(),
     (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
     (unsigned)ESP.getFreePsram(), net::rssi(),
-    camera::ready() ? 1 : 0, (unsigned long)camera::totalFrames(),
-    camera::failures(), h.fps, (unsigned long)h.published,
+    cs.ready ? 1 : 0, camera::stateName(cs.state),
+    (unsigned long)cs.generation, (unsigned long)cs.nextRetryInMs,
+    (unsigned long)cs.frames, cs.failures, h.fps, (unsigned long)h.published,
     (unsigned long)h.drops, h.clients, led::streamClients(),
     (int)esp_reset_reason());
 
@@ -857,10 +867,13 @@ static esp_err_t logsHandler(httpd_req_t* req) {
 }
 
 static esp_err_t healthzHandler(httpd_req_t* req) {
+  camera::Status cs = camera::status();
   JsonDocument d;
-  d["status"] = camera::ready() ? "ok" : "degraded";
+  d["status"] = cs.ready ? "ok" : "degraded";
   d["uptime"] = millis() / 1000;
-  d["camera"] = camera::ready();
+  d["camera"] = cs.ready;
+  d["camera_state"] = camera::stateName(cs.state);
+  d["next_retry_ms"] = cs.nextRetryInMs;
   return sendJson(req, d);
 }
 
