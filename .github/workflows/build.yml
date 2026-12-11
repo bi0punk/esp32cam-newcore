@@ -42,6 +42,7 @@ jobs:
 
       - name: Instalar arduino-cli 1.6.0
         run: |
+          mkdir -p "$HOME/.local/bin"
           curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh \
             | BINDIR="$HOME/.local/bin" sh -s 1.6.0
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
