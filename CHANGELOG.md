@@ -11,6 +11,12 @@ Todas las versiones relevantes de **esp32cam-newcore**.
   (`camera::Status`). La API publica estado, PID, PSRAM, fb_count y ajustes
   efectivos sin exponer punteros al sensor.
 - El estado de salud se publica en `/healthz`, `/api/v1/status` y métricas.
+- `/healthz` queda como liveness; `/readyz` publica readiness (`503` si cámara o
+  FrameHub no están listos) y `/api/v1/health` detalla cámara, hub, stacks,
+  heap, NVS y red. MQTT es opcional y no bloquea readiness.
+- Métricas de stack libre, heap máximo asignable y `ready`. Se valida la
+  creación de tareas/mutex y el PWM del LED; movimiento libera sus buffers si
+  no puede crear la tarea.
 
 ### Corregido
 

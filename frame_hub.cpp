@@ -363,6 +363,8 @@ Stats stats() {
   st.snapshotAgeMs = ageMs(SNAPSHOT_ID);
   st.clients   = (uint16_t)activeClients();
   st.fps       = (gLastPublish && millis() - gLastPublish > 2000) ? 0 : gFps;
+  st.stackHighWater = gProducerTask
+    ? (uint16_t)uxTaskGetStackHighWaterMark(gProducerTask) : 0;
   return st;
 }
 

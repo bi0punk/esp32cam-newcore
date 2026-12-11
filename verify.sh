@@ -38,6 +38,16 @@ check_code "healthz (sin auth)" 200 "$C"
 json_ok "healthz JSON" "$TMP/healthz.json" \
   'import json,sys; d=json.load(open(sys.argv[1])); assert d["status"] in ("ok","degraded") and "camera" in d'
 
+C="$(http "$TMP/readyz.json" "$BASE/readyz")"
+check_code "readyz" 200 "$C"
+json_ok "readyz JSON" "$TMP/readyz.json" \
+  'import json,sys; d=json.load(open(sys.argv[1])); assert d["ready"] is True and d["camera"] is True and d["hub"] is True'
+
+C="$(http "$TMP/health.json" -u "$AUTH" "$BASE/api/v1/health")"
+check_code "health API" 200 "$C"
+json_ok "health JSON" "$TMP/health.json" \
+  'import json,sys; d=json.load(open(sys.argv[1])); assert d["ready"] is True; assert d["camera"]["state"]=="ready" and d["hub"]["ready"] and "tasks" in d and "storage" in d'
+
 C="$(http "$TMP/unauth.json" "$BASE/api/v1/status")"
 check_code "status API (401 sin auth)" 401 "$C"
 

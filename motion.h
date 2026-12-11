@@ -20,5 +20,6 @@ void triggerTest();     // fuerza un evento (pruebas / integración)
 struct Event { uint32_t ms; uint8_t ratio; };
 int  eventCount();
 bool eventAt(int i, Event& out);   // 0 = más reciente
+uint16_t stackHighWater();         // palabras libres mínimas de la tarea
 
 }  // namespace motion

@@ -36,6 +36,7 @@ struct Stats {
   uint32_t snapshotAgeMs;
   uint16_t clients;
   uint16_t fps;
+  uint16_t stackHighWater;   // palabras libres mínimas del productor
 };
 Stats stats();
 

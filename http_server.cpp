@@ -17,6 +17,7 @@
 #include <Update.h>
 #include <sys/socket.h>
 #include <esp_ota_ops.h>
+#include <freertos/task.h>
 #include <cerrno>
 #include <climits>
 #include <cstdlib>
@@ -810,7 +811,7 @@ static esp_err_t metricsHandler(httpd_req_t* req) {
 
   hub::Stats h = hub::stats();
   camera::Status cs = camera::status();
-  char buf[1600];
+  char buf[2048];
   int n = snprintf(buf, sizeof(buf),
     "# HELP esp32cam_uptime_seconds Tiempo desde el arranque\n"
     "# TYPE esp32cam_uptime_seconds gauge\n"
@@ -828,6 +829,11 @@ static esp_err_t metricsHandler(httpd_req_t* req) {
     "esp32cam_camera_next_retry_ms %lu\n"
     "esp32cam_camera_frames_total %lu\n"
     "esp32cam_camera_failures %d\n"
+    "esp32cam_ready %d\n"
+    "esp32cam_heap_max_alloc_bytes %u\n"
+    "esp32cam_stack_loop_free_words %u\n"
+    "esp32cam_stack_hub_free_words %u\n"
+    "esp32cam_stack_motion_free_words %u\n"
     "esp32cam_hub_fps %u\n"
     "esp32cam_hub_published_total %lu\n"
     "esp32cam_hub_delivered_total %lu\n"
@@ -841,7 +847,10 @@ static esp_err_t metricsHandler(httpd_req_t* req) {
     (unsigned)ESP.getFreePsram(), net::rssi(),
     cs.ready ? 1 : 0, camera::stateName(cs.state),
     (unsigned long)cs.generation, (unsigned long)cs.nextRetryInMs,
-    (unsigned long)cs.frames, cs.failures, h.fps, (unsigned long)h.published,
+    (unsigned long)cs.frames, cs.failures,
+    (cs.ready && hub::ready()) ? 1 : 0, (unsigned)ESP.getMaxAllocHeap(),
+    (unsigned)uxTaskGetStackHighWaterMark(nullptr), (unsigned)h.stackHighWater,
+    (unsigned)motion::stackHighWater(), h.fps, (unsigned long)h.published,
     (unsigned long)h.delivered, (unsigned long)h.drops,
     (unsigned long)h.snapshotAgeMs, h.clients,
     led::streamClients(), (int)esp_reset_reason());
@@ -879,13 +888,83 @@ static esp_err_t logsHandler(httpd_req_t* req) {
 }
 
 static esp_err_t healthzHandler(httpd_req_t* req) {
+  // Liveness: si el loop responde, el sistema está vivo. La capacidad de
+  // captura se publica aparte y /readyz es el indicador de readiness.
   camera::Status cs = camera::status();
   JsonDocument d;
-  d["status"] = cs.ready ? "ok" : "degraded";
+  d["status"] = "ok";
   d["uptime"] = millis() / 1000;
   d["camera"] = cs.ready;
   d["camera_state"] = camera::stateName(cs.state);
   d["next_retry_ms"] = cs.nextRetryInMs;
+  return sendJson(req, d);
+}
+
+static esp_err_t readyzHandler(httpd_req_t* req) {
+  camera::Status cs = camera::status();
+  bool ok = cs.ready && hub::ready();
+  JsonDocument d;
+  d["ready"] = ok;
+  d["camera"] = cs.ready;
+  d["camera_state"] = camera::stateName(cs.state);
+  d["hub"] = hub::ready();
+  d["next_retry_ms"] = cs.nextRetryInMs;
+  httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+  if (!ok) {
+    d["error"] = "no listo";
+    httpd_resp_set_hdr(req, "Retry-After", "2");
+  }
+  return sendJson(req, d, ok ? 200 : 503);
+}
+
+static esp_err_t apiHealthHandler(httpd_req_t* req) {
+  if (!authorized(req)) return deny(req);
+
+  camera::Status cs = camera::status();
+  hub::Stats h = hub::stats();
+
+  JsonDocument d;
+  d["ok"] = true;
+  d["ready"] = cs.ready && hub::ready();
+  fillCameraStatus(d["camera"].to<JsonObject>());
+
+  JsonObject ho = d["hub"].to<JsonObject>();
+  ho["ready"] = hub::ready();
+  ho["fps"] = h.fps;
+  ho["published"] = h.published;
+  ho["delivered"] = h.delivered;
+  ho["drops"] = h.drops;
+  ho["clients"] = h.clients;
+  ho["snapshot_age_ms"] = h.snapshotAgeMs;
+  ho["stack_free_words"] = h.stackHighWater;
+
+  JsonObject t = d["tasks"].to<JsonObject>();
+  t["loop_stack_free_words"] = uxTaskGetStackHighWaterMark(nullptr);
+  t["hub_stack_free_words"] = h.stackHighWater;
+  t["motion_stack_free_words"] = motion::stackHighWater();
+
+  JsonObject st = d["storage"].to<JsonObject>();
+  st["ok"] = cfg::storageOk();
+  st["revision"] = cfg::revision();
+  st["source"] = cfg::sourceName();
+  st["legacy_backup"] = cfg::legacyBackup();
+
+  JsonObject m = d["mqtt"].to<JsonObject>();
+  m["enabled"] = mqtt::enabled();
+  m["connected"] = mqtt::connected();
+  m["optional"] = true;
+
+  JsonObject n = d["net"].to<JsonObject>();
+  n["connected"] = net::connected();
+  n["state"] = net::stateName();
+  n["ip"] = net::ip().toString();
+  n["rssi"] = net::rssi();
+
+  d["heap"]["free"] = ESP.getFreeHeap();
+  d["heap"]["min"] = ESP.getMinFreeHeap();
+  d["heap"]["max_alloc"] = ESP.getMaxAllocHeap();
+  d["heap"]["psram"] = ESP.getFreePsram();
+
   return sendJson(req, d);
 }
 
@@ -1011,9 +1090,11 @@ static constexpr Route API_ROUTES[] = {
   {"/capture",              HTTP_GET,  captureHandler},
   {"/control",              HTTP_GET,  controlHandler},
   {"/healthz",              HTTP_GET,  healthzHandler},
+  {"/readyz",               HTTP_GET,  readyzHandler},
   {"/api/v1/login",         HTTP_POST, apiLogin},
   {"/api/v1/logout",        HTTP_POST, apiLogout},
   {"/api/v1/status",        HTTP_GET,  apiStatusHandler},
+  {"/api/v1/health",        HTTP_GET,  apiHealthHandler},
   {"/api/v1/config",        HTTP_GET,  apiConfigGet},
   {"/api/v1/config",        HTTP_POST, apiConfigPost},
   {"/api/v1/snapshot",      HTTP_GET,  apiSnapshot},
