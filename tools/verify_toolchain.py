@@ -44,7 +44,7 @@ def main():
     if not match:
         errors.append("no se pudo leer la version de arduino-cli")
     elif not same_version(match.group(1), MANIFEST["arduino_cli"]):
-        warnings.append(f"arduino-cli {match.group(1)} != {MANIFEST['arduino_cli']}")
+        errors.append(f"arduino-cli {match.group(1)} != {MANIFEST['arduino_cli']}")
 
     out = run([cli, "core", "list"])
     text = out.stdout if out else ""

@@ -18,9 +18,13 @@ echo ">> arduino-cli: $($CLI version | head -1)"
 "$CLI" core install "$CORE"
 "$CLI" lib install "ArduinoJson@$AJ" "PubSubClient@$PS"
 
-USER_DIR="$("$CLI" config get directories.user)"
+USER_DIR="$("$CLI" config get directories.user 2>/dev/null | tr -d '\r' | tail -n1)"
+if [ -z "$USER_DIR" ] || [ "${#USER_DIR}" -gt 200 ] || [ "${USER_DIR#/}" = "$USER_DIR" ]; then
+  USER_DIR="$HOME/Arduino"
+fi
 LIBS="$USER_DIR/libraries"
 mkdir -p "$LIBS"
+echo ">> librerías: $LIBS"
 
 if [ -d "$LIBS/esp32-camera/.git" ]; then
   if ! git -C "$LIBS/esp32-camera" fetch --depth 1 origin tag "$CAM_TAG"; then
