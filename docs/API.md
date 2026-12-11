@@ -74,6 +74,24 @@ revisión válida más reciente.
   conservan las claves v1 como respaldo para un rollback al firmware 2.0.0.
   Los cambios posteriores viven solo en el registro nuevo.
 
+`config_source` indica de dónde salió la configuración efectiva (`record`,
+`legacy`, `defaults` o `unknown`) y `legacy_backup` confirma que el respaldo v1
+sigue presente.
+
+### Rollback al firmware 2.0.0
+
+1. Flashear el binario 2.0.0 en `0x10000` (o por OTA).
+2. El firmware antiguo lee las claves v1 conservadas, que reflejan la
+   configuración previa a la migración.
+3. Los cambios hechos con el esquema nuevo no se importan al volver atrás.
+   Anotarlos antes del rollback y reaplicarlos por UI/API después.
+4. Al regresar al firmware nuevo, se vuelve a elegir el registro `cfgA`/`cfgB`
+   válido de mayor revisión, que conserva los cambios del esquema nuevo.
+
+Si `config_source` es `unknown`, el firmware nuevo no sobrescribe la NVS: usa
+defaults en RAM y deja el diagnóstico visible. Recuperar acceso por USB/consola
+y decidir entre migrar manualmente o ejecutar `reset si`.
+
 | Clave | Tipo | Rango |
 |---|---|---|
 | `framesize` | int | 0–13 |

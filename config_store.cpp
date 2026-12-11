@@ -22,6 +22,10 @@ static int      gActiveSlot = -1;      // 0 = cfgA, 1 = cfgB, -1 = sin registro
 static SemaphoreHandle_t gMux = nullptr;
 static bool     gStorageOk = true;
 
+enum class Source : uint8_t { Record, Legacy, Defaults, Unknown };
+static Source gSource = Source::Defaults;
+static bool   gLegacyBackup = false;
+
 static char* copyStr(char* dst, size_t dstLen, const String& src) {
   strncpy(dst, src.c_str(), dstLen - 1);
   dst[dstLen - 1] = '\0';
@@ -199,6 +203,7 @@ static bool saveLocked() {
   gActiveSlot = slot;
   gDirty      = false;
   gStorageOk  = true;
+  gSource     = Source::Record;
   return true;
 }
 
@@ -228,6 +233,8 @@ void begin() {
       g = b; gRevision = rb; gActiveSlot = 1;
     }
     clampValues(g);
+    gSource = Source::Record;
+    gLegacyBackup = (prefs.getUShort("cfgv", 0) == LEGACY_VERSION);
     LOGF("[cfg] registro rev %u (%c)\n", (unsigned)gRevision, gActiveSlot == 0 ? 'A' : 'B');
     unlock();
     return;
@@ -237,6 +244,8 @@ void begin() {
   bool known = readLegacy(g, found);
   if (!known) {
     defaults();
+    gSource = Source::Unknown;
+    gLegacyBackup = (prefs.getUShort("cfgv", 0) != 0);
     LOGL("[cfg] configuracion desconocida: defaults en RAM, NVS intacta");
     unlock();
     return;
@@ -247,6 +256,8 @@ void begin() {
   gRevision   = 0;
   gActiveSlot = -1;
   bool ok = saveLocked();
+  gSource = found ? Source::Legacy : Source::Defaults;
+  gLegacyBackup = found;
   LOGF("[cfg] %s rev %u: %s\n", found ? "migracion" : "inicializacion",
        (unsigned)gRevision, ok ? "OK" : "FALLIDA");
   unlock();
@@ -280,6 +291,7 @@ void factoryReset() {
   defaults();
   gRevision   = 0;
   gActiveSlot = -1;
+  gLegacyBackup = false;
   saveLocked();
   unlock();
   delay(100);
@@ -291,6 +303,17 @@ uint16_t boots() { return gBoots; }
 uint32_t revision() { return gRevision; }
 bool dirty() { return gDirty; }
 bool storageOk() { return gStorageOk; }
+
+const char* sourceName() {
+  switch (gSource) {
+    case Source::Record:  return "record";
+    case Source::Legacy:  return "legacy";
+    case Source::Defaults: return "defaults";
+    default:              return "unknown";
+  }
+}
+
+bool legacyBackup() { return gLegacyBackup; }
 
 bool replace(const Data& d) {
   lock();

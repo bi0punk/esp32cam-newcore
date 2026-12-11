@@ -39,6 +39,8 @@ static void printStatus() {
                 s ? (int)s->id.PID : -1, c.framesize, c.quality,
                 (unsigned long)camera::totalFrames(), camera::failures(),
                 led::streamClients());
+  LOGF("cfg=%s rev=%u legacy=%d dirty=%d\n", cfg::sourceName(),
+                (unsigned)cfg::revision(), (int)cfg::legacyBackup(), (int)cfg::dirty());
   if (c.ledIntensity > 0) LOGF("led=%u (manual=%d)\n", c.ledIntensity, c.ledEnabled);
   LOGL();
 }

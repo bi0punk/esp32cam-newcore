@@ -12,7 +12,9 @@ Todas las versiones relevantes de **esp32cam-newcore**.
   verificación de escritura. La configuración v1 se migra automáticamente y sus
   claves se conservan como respaldo para rollback.
 - Respuestas de configuración con `config_revision`, `persisted`,
-  `apply_status` y `storage_ok`.
+  `apply_status`, `storage_ok`, `config_source` y `legacy_backup`.
+- Migración v1 con respaldo conservado y procedimiento de rollback documentado.
+  Un esquema desconocido usa defaults en RAM sin sobrescribir la NVS.
 
 ### Corregido
 

@@ -16,6 +16,8 @@ uint16_t    boots();        // contador de arranques
 uint32_t    revision();     // revisión durable actual
 bool        dirty();        // hay cambios pendientes de persistir
 bool        storageOk();    // último acceso a NVS correcto
+const char* sourceName();   // record | legacy | defaults | unknown
+bool        legacyBackup(); // claves v1 conservadas para rollback
 
 // Publica y persiste una copia ya validada. Devuelve false si la escritura
 // o su verificación fallan; en ese caso conserva la revisión anterior.
