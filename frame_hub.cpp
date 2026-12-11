@@ -157,8 +157,25 @@ static void producerTask(void*) {
   }
 }
 
+static void destroyResources() {
+  for (int i = 0; i <= MAX_CLIENTS; i++) {
+    if (g[i].notify) { vSemaphoreDelete(g[i].notify); g[i].notify = nullptr; }
+    if (g[i].lock)   { vSemaphoreDelete(g[i].lock);   g[i].lock = nullptr; }
+    g[i].used = false;
+    g[i].teardown = false;
+    g[i].buf = nullptr;
+    g[i].cap = 0;
+    g[i].len = 0;
+    g[i].seq = 0;
+    g[i].captured = 0;
+  }
+  gProducerTask = nullptr;
+  gReady = false;
+}
+
 bool begin() {
   if (gReady) return true;
+  destroyResources();  // limpia restos de un intento fallido anterior
 
   // Recursos de vida fija: se crean antes de cualquier tarea y nunca se
   // destruyen en unsubscribe(); así ningún contexto usa un semáforo liberado.
@@ -166,12 +183,14 @@ bool begin() {
     g[i].lock = xSemaphoreCreateMutex();
     if (!g[i].lock) {
       LOGL("[hub] sin memoria para el lock del slot");
+      destroyResources();
       return false;
     }
     if (i > 0) {
       g[i].notify = xSemaphoreCreateBinary();
       if (!g[i].notify) {
         LOGL("[hub] sin memoria para la notificación del slot");
+        destroyResources();
         return false;
       }
     }
@@ -183,6 +202,7 @@ bool begin() {
                                           nullptr, 4, &gProducerTask, 1);
   if (ok != pdPASS) {
     LOGL("[hub] no se pudo crear el productor");
+    destroyResources();
     return false;
   }
 

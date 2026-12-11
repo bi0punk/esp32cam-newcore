@@ -152,8 +152,9 @@ aplicación degradada. No se expone ningún puntero al driver.
 clientes (puede superar `published` con varios clientes); `age_ms` es la edad
 del frame retenido para snapshot.
 
-- `GET /stream` admite hasta 3 clientes simultáneos; el cuarto recibe `503`.
-  Una sesión sin frames durante 10 s se cierra.
+- `GET /stream` admite hasta 3 clientes simultáneos; el cuarto recibe `503` con
+  JSON (`too many clients`/`no slots`). Una sesión sin frames durante 10 s se
+  cierra.
 - `GET /api/v1/snapshot` y `/capture` reutilizan el frame del hub solo si tiene
   ≤1,5 s; en caso contrario capturan directamente. Si la cámara está degradada,
   responden `503` con `state`, `next_retry_ms` y `Retry-After: 2`.

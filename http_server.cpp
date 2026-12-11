@@ -1027,14 +1027,14 @@ static esp_err_t streamHandler(httpd_req_t* req) {
   if (hub::activeClients() >= hub::MAX_CLIENTS) {
     httpd_resp_set_status(req, "503 Service Unavailable");
     httpd_resp_set_type(req, "application/json");
-    return httpd_resp_send(req, "{\"error\":\"too many clients\"}", 27);
+    return httpd_resp_send(req, "{\"error\":\"too many clients\"}", HTTPD_RESP_USE_STRLEN);
   }
 
   int id = hub::subscribe();
   if (id < 0) {
     httpd_resp_set_status(req, "503 Service Unavailable");
     httpd_resp_set_type(req, "application/json");
-    return httpd_resp_send(req, "{\"error\":\"no slots\"}", 17);
+    return httpd_resp_send(req, "{\"error\":\"no slots\"}", HTTPD_RESP_USE_STRLEN);
   }
 
   esp_err_t res = httpd_resp_set_type(req, STREAM_CT);

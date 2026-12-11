@@ -20,6 +20,9 @@ Todas las versiones relevantes de **esp32cam-newcore**.
 - LED con un solo dueño: `streamClients()` sale de `hub::activeClients()` y el
   stream ya no incrementa un contador paralelo. Arranca apagado conservando la
   intensidad preferida; el auto-apagado de 5 min persiste de forma diferida.
+- Los rechazos del stream (`too many clients`/`no slots`) devuelven JSON válido
+  completo. Si FrameHub no puede crear todos sus recursos, los libera y arranca
+  sin streams en lugar de quedar a medias.
 
 ### Corregido
 
