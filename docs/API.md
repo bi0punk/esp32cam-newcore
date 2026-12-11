@@ -66,8 +66,10 @@ revisión válida más reciente.
 
 - `GET /api/v1/config` y `/api/v1/status` incluyen `config_revision`,
   `persisted` y `storage_ok` dentro de `config`.
-- `POST /api/v1/config` devuelve `config_revision`, `persisted` y
-  `apply_status` (`applied` o `degraded`).
+- `POST /api/v1/config` devuelve `config_revision`, `persisted`,
+  `apply_status` (`applied` o `degraded`) y `framesize_effective`.
+- Un cambio de `framesize` reinicia el driver y prueba un frame. Si el perfil
+  nuevo no se aplica, se restaura el anterior y `apply_status` queda `degraded`.
 - Si la escritura o su verificación fallan, responde `500`, conserva la
   revisión anterior y no anuncia reinicio.
 - En el primer arranque con el esquema v1 se migra automáticamente y se

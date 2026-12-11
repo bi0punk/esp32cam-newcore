@@ -12,6 +12,13 @@ Todas las versiones relevantes de **esp32cam-newcore**.
   efectivos sin exponer punteros al sensor.
 - El estado de salud se publica en `/healthz`, `/api/v1/status` y métricas.
 
+### Corregido
+
+- Cambiar `framesize` ya no se aplica en caliente: se pausan las capturas, se
+  reinicializa el driver, se prueba un frame y se invalida el snapshot. Si el
+  perfil nuevo falla, se restaura el anterior y la API responde
+  `apply_status=degraded` con `framesize_effective`.
+
 ## [2.0.1] — 2026-12-11
 
 ### Añadido
