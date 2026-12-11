@@ -30,6 +30,7 @@ static volatile uint8_t  gRatio = 0;
 static int               gAbove = 0;
 static int               gSkip = 10;
 static bool              gWasEnabled = false;
+static TaskHandle_t      gTask = nullptr;
 
 static constexpr int HIST = 10;
 static Event gHist[HIST];
@@ -222,13 +223,23 @@ void begin() {
   gCur  = (uint16_t*)heap_caps_malloc(BUF_PX * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   gPrev = (uint16_t*)heap_caps_malloc(BUF_PX * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (!gCur || !gPrev) {
+    if (gCur)  { heap_caps_free(gCur);  gCur = nullptr; }
+    if (gPrev) { heap_caps_free(gPrev); gPrev = nullptr; }
     LOGF("[motion] sin memoria PSRAM; detección deshabilitada");
     return;
   }
   memset(gCur, 0, BUF_PX * 2);
   memset(gPrev, 0, BUF_PX * 2);
+
+  if (xTaskCreatePinnedToCore(task, "motion", 6144, nullptr, 3, &gTask, 1) != pdPASS) {
+    heap_caps_free(gCur);  gCur = nullptr;
+    heap_caps_free(gPrev); gPrev = nullptr;
+    gTask = nullptr;
+    LOGL("[motion] no se pudo crear la tarea; detección deshabilitada");
+    return;
+  }
+
   gReady = true;
-  xTaskCreatePinnedToCore(task, "motion", 6144, nullptr, 3, nullptr, 1);
   LOGF("[motion] detector iniciado");
 }
 
@@ -266,6 +277,10 @@ bool eventAt(int i, Event& out) {
   }
   portEXIT_CRITICAL(&gMux);
   return ok;
+}
+
+uint16_t stackHighWater() {
+  return gTask ? (uint16_t)uxTaskGetStackHighWaterMark(gTask) : 0;
 }
 
 }  // namespace motion

@@ -15,7 +15,11 @@ static uint32_t          gManualSince = 0;
 static constexpr uint32_t MANUAL_SAFETY_MS = 5UL * 60UL * 1000UL;
 
 void begin() {
-  ledcAttach(LED_GPIO_NUM, 5000, 8);
+  if (!ledcAttach(LED_GPIO_NUM, 5000, 8)) {
+    LOGL("[led] no se pudo configurar PWM; LED deshabilitado");
+    gReady = false;
+    return;
+  }
   gClients = 0;
   gManual  = cfg::get().ledEnabled;
   gManualSince = millis();
@@ -28,8 +32,12 @@ void apply() {
   cfg::Data& c = cfg::get();
   // Solo control manual: el stream nunca enciende el LED.
   int duty = gManual.load() ? c.ledIntensity : 0;
+  if (!ledcWrite(LED_GPIO_NUM, duty)) {
+    LOGF("[led] escritura PWM falló para duty=%d", duty);
+    gDuty = 0;
+    return;
+  }
   gDuty = duty;
-  ledcWrite(LED_GPIO_NUM, duty);
 }
 
 void setIntensity(uint8_t v) {

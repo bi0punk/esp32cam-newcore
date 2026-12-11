@@ -27,7 +27,9 @@ Códigos: `200` OK · `400` parámetro inválido · `401` no autorizado · `500`
 |---|---|---|
 | GET | `/api/v1/status` | sistema + cámara + hub + motion + mqtt + config |
 | GET | `/status` | compatibilidad con la UI antigua (plano) |
-| GET | `/healthz` | público: `{"status","uptime","camera","camera_state","next_retry_ms"}` |
+| GET | `/healthz` | público: liveness, siempre `200` con estado de cámara |
+| GET | `/readyz` | público: readiness; `503` si cámara o hub no están listos |
+| GET | `/api/v1/health` | autenticado: cámaras, hub, tareas, heap, NVS, MQTT y red |
 | GET | `/api/v1/metrics` | Prometheus (`text/plain; version=0.0.4`) |
 | GET | `/api/v1/logs?lines=N` | últimas líneas del ring (máx. 60) |
 | GET | `/api/v1/events` | últimos 10 eventos de movimiento |
@@ -155,6 +157,17 @@ del frame retenido para snapshot.
 - `GET /api/v1/snapshot` y `/capture` reutilizan el frame del hub solo si tiene
   ≤1,5 s; en caso contrario capturan directamente. Si la cámara está degradada,
   responden `503` con `state`, `next_retry_ms` y `Retry-After: 2`.
+
+## Salud y readiness
+
+- `/healthz` es **liveness**: responde `200` mientras el loop atiende; incluye el
+  estado de cámara pero no falla por ella.
+- `/readyz` es **readiness**: `200` solo si cámara y FrameHub están listos;
+  `503` en caso contrario, con `Retry-After: 2`. MQTT es opcional y no afecta.
+- `/api/v1/health` (autenticado) detalla cámara, hub, `snapshot_age_ms`,
+  palabras libres de stack (`tasks`), heap libre/mínimo/máximo bloque, NVS
+  (`storage`) y red. `mqtt.optional=true` documenta que su caída no bloquea la
+  captura.
 
 ## Acciones
 
