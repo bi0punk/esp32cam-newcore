@@ -44,20 +44,31 @@ Códigos: `200` OK · `400` parámetro inválido · `401` no autorizado · `500`
 ## Configuración
 
 `GET /api/v1/config` devuelve la configuración (sin contraseñas).
-`POST /api/v1/config` acepta un objeto JSON parcial; las claves desconocidas o
-fuera de rango devuelven `400`.
+`POST /api/v1/config` acepta un objeto JSON parcial. La validación es
+transaccional: se aplica sobre una copia y, si cualquier clave falla, no se
+modifica ni la configuración en RAM ni la NVS. Las claves desconocidas o fuera
+de rango devuelven `400` con el campo culpable:
+
+```json
+{"ok":false,"error":"variable o valor no valido","field":"quality"}
+```
+
+Las claves `motionRoiX/Y/W/H` se validan como conjunto. Los ajustes de sensor en
+vivo (`special_effect`, `wb_mode`, `awb`, `aec`, `agc`, `bpc`, `wpc`, `lenc`,
+`dcw`, `colorbar`, etc.) se aceptan y aplican, pero no se persisten.
 
 | Clave | Tipo | Rango |
 |---|---|---|
 | `framesize` | int | 0–13 |
-| `quality` | int | 4–63 |
+| `quality` | int | 0–63 (menor = más calidad) |
 | `fps` | int | 1–25 |
 | `brightness`, `contrast`, `saturation` | int | −2–2 |
 | `hmirror`, `vflip` | 0/1 | — |
 | `led_enabled` | 0/1 | — |
 | `led_intensity` | int | 0–255 |
 | `hostname` | string | 1–31 (requiere reinicio) |
-| `ssid`, `pass` | string | (requiere reinicio) |
+| `ssid` | string | 1–32 (requiere reinicio) |
+| `pass` | string | 0–63 (requiere reinicio) |
 | `authUser` | string | 3–31 |
 | `authPass` | string | 4–63 |
 | `motionEnabled` | 0/1 | — |
@@ -66,7 +77,7 @@ fuera de rango devuelven `400`.
 | `motionRoiX/Y` | int | 0–95 (`X+W ≤ 100`) |
 | `motionRoiW/H` | int | 5–100 (`X+W ≤ 100`) |
 | `mqttEnabled` | 0/1 | — |
-| `mqttHost` | string | ≤63 |
+| `mqttHost` | string | 0–63 |
 | `mqttPort` | int | 1–65535 |
 | `mqttUser`, `mqttPass` | string | ≤31 / ≤63 |
 | `mqttBase` | string | 1–31 |
