@@ -5,13 +5,15 @@
 // Identidad del firmware
 // ---------------------------------------------------------------------------
 #define FW_NAME     "ESP32-CAM"
-#define FW_VERSION  "2.1.0"
+#define FW_VERSION  "2.1.1"
 #define FW_BOARD    "AI Thinker ESP32-CAM"
 
 // ---------------------------------------------------------------------------
 // Valores por defecto (solo primer arranque o tras reset de fábrica)
 // ---------------------------------------------------------------------------
-#define DEF_WIFI_SSID   "LabWiFi"
+// Sin red por defecto: el primer arranque abre el portal cautivo
+// (ESP32CAM-XXXX) para configurar el WiFi.
+#define DEF_WIFI_SSID   ""
 #define DEF_WIFI_PASS   ""
 #define DEF_HOSTNAME    "esp32cam"
 #define DEF_AP_PASS     "esp32cam"      // red de rescate ESP32CAM-XXXX

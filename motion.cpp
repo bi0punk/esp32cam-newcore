@@ -39,6 +39,13 @@ static int   gHistHead = 0;
 static portMUX_TYPE gMux = portMUX_INITIALIZER_UNLOCKED;
 
 // dimensiones JPEG → buffer de comparación a 1/8
+static void logThrottled(const char* msg, unsigned a, unsigned b, unsigned c) {
+  static uint32_t last = 0;
+  if (millis() - last < 10000) return;
+  last = millis();
+  LOGF(msg, a, b, c);
+}
+
 static bool jpegDims(const uint8_t* d, size_t len, uint16_t& w, uint16_t& h) {
   size_t i = 2;
   while (i + 9 < len) {
@@ -73,10 +80,15 @@ static void addHistory(uint32_t ms, uint8_t ratio) {
 }
 
 static void fireEvent(uint8_t ratio) {
+  uint32_t now = millis();
+  portENTER_CRITICAL(&gMux);
   gEvents++;
-  gLastEvent = millis();
+  gLastEvent = now;
   gRatio = ratio;
-  addHistory(gLastEvent, ratio);
+  gHist[gHistHead] = { now, ratio };
+  gHistHead = (gHistHead + 1) % HIST;
+  if (gHistCount < HIST) gHistCount++;
+  portEXIT_CRITICAL(&gMux);
   LOGF("[motion] evento: %u%% de cambio", ratio);
   mqtt::requestEvent(ratio);
   mqtt::requestSnapshot();
@@ -141,11 +153,14 @@ static void compare() {
 // Devuelve true si decodificó correctamente
 static bool decode(const uint8_t* jpg, size_t len) {
   uint16_t w = 0, h = 0;
-  if (!jpegDims(jpg, len, w, h)) { LOGF("[motion] dims fallo len=%u", (unsigned)len); return false; }
+  if (!jpegDims(jpg, len, w, h)) {
+    logThrottled("[motion] dims fallo len=%u", (unsigned)len, 0, 0);
+    return false;
+  }
 
   int w8 = w / 8, h8 = h / 8;
   if (w8 < 1 || h8 < 1 || w8 > MAX_W8 || h8 > MAX_H8) {
-    LOGF("[motion] dims fuera de rango %ux%u", w, h);
+    logThrottled("[motion] dims fuera de rango %ux%u", w, h, 0);
     return false;
   }
 
@@ -246,12 +261,16 @@ void begin() {
 void loop() {}
 
 State state() {
+  cfg::Data c;
+  cfg::snapshot(c);
   State s;
-  s.enabled     = cfg::get().motionEnabled;
+  s.enabled     = c.motionEnabled;
+  portENTER_CRITICAL(&gMux);
   s.active      = gActive;
   s.events      = gEvents;
   s.lastEventMs = gLastEvent;
   s.ratio       = gRatio;
+  portEXIT_CRITICAL(&gMux);
   return s;
 }
 

@@ -2,6 +2,33 @@
 
 Todas las versiones relevantes de **esp32cam-newcore**.
 
+## [2.1.1] — 2026-12-15
+
+### Seguridad
+
+- Eliminadas las credenciales WiFi reales que estaban como valores por defecto
+  (`app_config.h`) y el historial del repositorio. Un equipo nuevo ya no trae
+  red preconfigurada: abre el portal cautivo para introducir SSID y clave.
+- Eliminada la IP de broker MQTT por defecto; el campo queda vacío hasta que el
+  usuario lo configure.
+- IPs personales sustituidas por placeholders en README, docs, scripts y tests.
+- Nuevo `tools/check_secrets.py` (hashes, sin secretos en claro) ejecutado en CI.
+
+### Corregido
+
+- Parada coordinada del servidor HTTP: `httpd::stop()` espera a que terminen las
+  tareas asíncronas de stream y OTA antes de liberar los servidores; si no
+  terminan a tiempo, el portal se pospone y se reintenta.
+- Configuración: instantánea y mutaciones (consola, MQTT y LED) pasan por la API
+  sincronizada de `config_store`; el callback MQTT valida sobre una copia y
+  publica con `cfg::replace`.
+- Si el sensor rechaza una resolución, se revierte también el valor persistido
+  para que la configuración coincida con el perfil efectivo.
+- `metricsHandler` acota el resultado de `snprintf` al tamaño del buffer.
+- Validación de charset en `hostname`, `mqttBase` y `mqttDiscPrefix`.
+- Limitado el log de fallos de dimensiones en movimiento y protegidos sus
+  contadores con sección crítica.
+
 ## [2.1.0] — 2026-12-11
 
 ### Añadido

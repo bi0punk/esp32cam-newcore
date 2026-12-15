@@ -13,20 +13,48 @@ static bool copyChecked(char* dst, size_t dstLen, const char* src,
   return true;
 }
 
+// hostname mDNS: letras, digitos y guion.
+static bool validHostname(const char* s) {
+  size_t n = strlen(s);
+  if (n < 1 || n > 31) return false;
+  for (size_t i = 0; i < n; i++) {
+    char c = s[i];
+    bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '-';
+    if (!ok) return false;
+  }
+  return s[0] != '-' && s[n - 1] != '-';
+}
+
+// Prefijo/base de topics MQTT: letras, digitos, '-', '_' y '/' sin vacios.
+static bool validTopicPath(const char* s) {
+  size_t n = strlen(s);
+  if (n < 1 || n > 31) return false;
+  if (s[0] == '/' || s[n - 1] == '/') return false;
+  for (size_t i = 0; i < n; i++) {
+    char c = s[i];
+    bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '/';
+    if (!ok) return false;
+    if (c == '/' && s[i + 1] == '/') return false;
+  }
+  return true;
+}
+
 bool setString(Data& d, const char* key, const char* value) {
   if (!key || !value) return false;
 
   if (!strcmp(key, "ssid"))           return copyChecked(d.ssid,     sizeof(d.ssid),     value, 1, 32);
   if (!strcmp(key, "pass"))           return copyChecked(d.pass,     sizeof(d.pass),     value, 0, 63);
-  if (!strcmp(key, "hostname"))       return copyChecked(d.hostname, sizeof(d.hostname), value, 1, 31);
+  if (!strcmp(key, "hostname"))       return validHostname(value) && copyChecked(d.hostname, sizeof(d.hostname), value, 1, 31);
   if (!strcmp(key, "apPass"))         return copyChecked(d.apPass, sizeof(d.apPass), value, 8, 63);
   if (!strcmp(key, "authUser"))       return copyChecked(d.authUser, sizeof(d.authUser), value, 3, 31);
   if (!strcmp(key, "authPass"))       return copyChecked(d.authPass, sizeof(d.authPass), value, 4, 63);
   if (!strcmp(key, "mqttHost"))       return copyChecked(d.mqttHost, sizeof(d.mqttHost), value, 0, 63);
   if (!strcmp(key, "mqttUser"))       return copyChecked(d.mqttUser, sizeof(d.mqttUser), value, 0, 31);
   if (!strcmp(key, "mqttPass"))       return copyChecked(d.mqttPass, sizeof(d.mqttPass), value, 0, 63);
-  if (!strcmp(key, "mqttBase"))       return copyChecked(d.mqttBase, sizeof(d.mqttBase), value, 1, 31);
-  if (!strcmp(key, "mqttDiscPrefix")) return copyChecked(d.mqttDiscPrefix, sizeof(d.mqttDiscPrefix), value, 1, 31);
+  if (!strcmp(key, "mqttBase"))       return validTopicPath(value) && copyChecked(d.mqttBase, sizeof(d.mqttBase), value, 1, 31);
+  if (!strcmp(key, "mqttDiscPrefix")) return validTopicPath(value) && copyChecked(d.mqttDiscPrefix, sizeof(d.mqttDiscPrefix), value, 1, 31);
   if (!strcmp(key, "mqttDevName"))    return copyChecked(d.mqttDevName, sizeof(d.mqttDevName), value, 1, 31);
   return false;
 }

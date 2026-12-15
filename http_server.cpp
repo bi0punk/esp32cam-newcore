@@ -24,7 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <strings.h>
-#include "log.h"
+#include <atomic>
 
 namespace httpd {
 
@@ -33,6 +33,10 @@ static httpd_handle_t gStream = nullptr;
 static char gError[80] = "";
 static volatile bool gStopping = false;
 static volatile uint32_t gAuthGeneration = 0;
+// Tareas asíncronas (stream/OTA) que aún usan su httpd_req_t. stop() espera a
+// que lleguen a cero antes de liberar los servidores.
+static std::atomic<int> gAsyncTasks{0};
+static constexpr uint32_t ASYNC_STOP_TIMEOUT_MS = 8000;
 
 enum class OtaState : uint8_t { Idle, Receiving, Verifying, Success, Error };
 static volatile OtaState gOtaState = OtaState::Idle;
@@ -591,6 +595,20 @@ static esp_err_t apiConfigGet(httpd_req_t* req) {
   return sendJson(req, d);
 }
 
+// Si el sensor rechazo la resolucion y applyConfig restauro el perfil anterior,
+// persiste el valor efectivo para que config y hardware coincidan.
+static bool reconcileFramesize() {
+  camera::Status cs = camera::status();
+  cfg::Data cur;
+  cfg::snapshot(cur);
+  if (cs.ready && (int)cur.framesize != cs.framesize) {
+    cur.framesize = (uint8_t)cs.framesize;
+    cfg::replace(cur);
+    return false;
+  }
+  return true;
+}
+
 static esp_err_t apiConfigPost(httpd_req_t* req) {
   if (!authorized(req)) return deny(req);
 
@@ -684,8 +702,8 @@ static esp_err_t apiConfigPost(httpd_req_t* req) {
   if (configTouched) {
     applied = camera::applyConfig();
     hub::invalidateSnapshot();
-    led::setIntensity(cfg::get().ledIntensity);
-    led::setEnabled(cfg::get().ledEnabled);
+    if (!reconcileFramesize()) applied = false;
+    led::sync();
   }
   if (mqttTouched) mqtt::restart();
   if (authTouched) invalidateSessions();
@@ -767,8 +785,8 @@ static esp_err_t controlHandler(httpd_req_t* req) {
   } else {
     applied = camera::applyConfig();
     hub::invalidateSnapshot();
-    led::setIntensity(cfg::get().ledIntensity);
-    led::setEnabled(cfg::get().ledEnabled);
+    if (!reconcileFramesize()) applied = false;
+    led::sync();
     cfg::markDirty();
   }
 
@@ -816,6 +834,7 @@ struct OtaCtx {
 static void otaFinish(OtaCtx* ctx, JsonDocument& d, int code, bool reboot) {
   sendJson(ctx->req, d, code);
   httpd_req_async_handler_complete(ctx->req);
+  gAsyncTasks--;
   free(ctx);
   otaRelease();
   if (reboot) {
@@ -979,7 +998,9 @@ static esp_err_t apiOtaPost(httpd_req_t* req) {
   }
   ctx->req = copy;
 
+  gAsyncTasks++;
   if (xTaskCreatePinnedToCore(otaTask, "ota", 8192, ctx, 3, nullptr, 1) != pdPASS) {
+    gAsyncTasks--;
     httpd_req_async_handler_complete(copy);
     free(ctx);
     otaRelease();
@@ -1072,6 +1093,11 @@ static esp_err_t metricsHandler(httpd_req_t* req) {
     led::streamClients(), mq.running ? 1 : 0, mq.connected ? 1 : 0,
     (unsigned long)mq.eventSeq, (unsigned long)mq.queued,
     (unsigned long)mq.dropped, (int)esp_reset_reason());
+  if (n < 0) n = 0;
+  if (n >= (int)sizeof(buf)) {
+    n = (int)sizeof(buf) - 1;
+    buf[n] = '\0';
+  }
 
   httpd_resp_set_type(req, "text/plain; version=0.0.4");
   httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -1258,6 +1284,7 @@ static void streamTask(void* arg) {
   }
   hub::unsubscribe(id);
   httpd_req_async_handler_complete(req);
+  gAsyncTasks--;
   free(ctx);
   vTaskDelete(nullptr);
 }
@@ -1315,7 +1342,9 @@ static esp_err_t streamHandler(httpd_req_t* req) {
   if (cookieAuth) getCookieSid(req, ctx->sid, sizeof(ctx->sid));
   LOGF("[http] stream id=%d cookie=%d\n", id, (int)cookieAuth);
 
+  gAsyncTasks++;
   if (xTaskCreatePinnedToCore(streamTask, "mjpeg", 8192, ctx, 5, nullptr, 1) != pdPASS) {
+    gAsyncTasks--;
     hub::unsubscribe(id);
     httpd_req_async_handler_complete(copy);
     free(ctx);
@@ -1445,10 +1474,22 @@ bool begin() {
   return true;
 }
 
-void stop() {
-  if (!gApi && !gStream) return;
+bool stop() {
+  if (!gApi && !gStream) return true;
   gStopping = true;
   dropAllSessions();
+
+  // Las tareas async (stream/OTA) deben terminar y completar su petición antes
+  // de destruir los servidores; si no, usarían handles ya liberados.
+  uint32_t t0 = millis();
+  while (gAsyncTasks.load() > 0 && (millis() - t0) < ASYNC_STOP_TIMEOUT_MS) {
+    delay(20);
+  }
+  if (gAsyncTasks.load() > 0) {
+    LOGF("[http] parada pospuesta: %d tareas async activas", gAsyncTasks.load());
+    return false;
+  }
+
   if (gStream) {
     httpd_stop(gStream);
     gStream = nullptr;
@@ -1458,6 +1499,7 @@ void stop() {
     gApi = nullptr;
   }
   LOGL("[http] servidores detenidos para transición de red");
+  return true;
 }
 
 void invalidateSessions() {

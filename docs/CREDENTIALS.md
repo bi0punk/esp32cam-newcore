@@ -26,6 +26,20 @@ arduino-cli monitor -p /dev/ttyUSB0 -c baudrate=115200
 Anotar las claves en un gestor de secretos. No se pueden recuperar desde la
 web sin autenticarse.
 
+## WiFi en el primer arranque
+
+El firmware no incluye SSID ni contraseña WiFi por defecto. Si no hay red
+guardada (equipo nuevo o tras `factory reset`), tras ~45 s de intentos se abre
+el portal cautivo `ESP32CAM-XXXX` con la clave del AP indicada por serie. Desde
+`http://192.168.4.1` se introducen SSID, contraseña y hostname; los valores se
+validan y persisten de forma transaccional antes de reiniciar.
+
+También se puede configurar por consola serie:
+
+```text
+wifi <ssid> <clave>
+```
+
 ## Equipos migrados
 
 Los equipos que ya tenían configuración conservan sus credenciales. Las de

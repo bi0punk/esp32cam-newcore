@@ -23,8 +23,13 @@ bool        legacyBackup(); // claves v1 conservadas para rollback
 // o su verificación fallan; en ese caso conserva la revisión anterior.
 bool replace(const Data& d);
 
-// Equivalentes sobre la configuración global (consola, MQTT).
-bool applyVar(const char* var, int value);
-bool setRoi(int x, int y, int w, int h);   // valida la combinación completa
+// Copia consistente de la configuración (lectores que no deban ver escrituras
+// a medias).
+bool snapshot(Data& out);
+
+// Equivalentes sobre la configuración global (consola, MQTT), bajo lock.
+bool applyVar(const char* var, int value);           // entero, valida y marca dirty
+bool setString(const char* key, const char* value);  // cadena, valida y marca dirty
+bool setRoi(int x, int y, int w, int h);             // valida la combinación completa
 
 }  // namespace cfg

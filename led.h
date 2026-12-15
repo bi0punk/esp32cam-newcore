@@ -4,7 +4,8 @@
 namespace led {
 
 void begin();
-void apply();                 // recalcula el duty según el control manual
+void apply();                 // recalcula el duty según el estado en RAM
+void sync();                  // recarga enabled/intensity desde cfg y aplica
 void setIntensity(uint8_t v); // 0..255 (no enciende por sí solo)
 void setEnabled(bool on);     // encendido manual
 int  streamClients();         // fuente única: FrameHub

@@ -13,7 +13,7 @@
 int main() {
   cfg::Data d;
   std::memset(&d, 0, sizeof(d));
-  std::strcpy(d.ssid, "LabWiFi");
+  std::strcpy(d.ssid, "wifi-demo");
   std::strcpy(d.hostname, "esp32cam");
   d.framesize = 12;
   d.quality = 14;
@@ -34,7 +34,7 @@ int main() {
   CHECK(cfg::decodeRecord(buf, len, out, rev));
   CHECK(rev == 7);
   CHECK(out.framesize == 12);
-  CHECK(std::strcmp(out.ssid, "LabWiFi") == 0);
+  CHECK(std::strcmp(out.ssid, "wifi-demo") == 0);
   CHECK(std::memcmp(&d, &out, sizeof(d)) == 0);
 
   // Longitud incorrecta.

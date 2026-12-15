@@ -47,16 +47,19 @@ Tras el primer flasheo, las actualizaciones se hacen por OTA:
 ```
 
 Equipos **nuevos**: las claves HTTP y del AP se generan al azar y se muestran
-solo por el puerto serie en el primer arranque. Los equipos migrados conservan
-sus credenciales; las de fábrica históricas son **admin / esp32cam**.
+solo por el puerto serie en el primer arranque. El **WiFi no viene preconfigurado**:
+si no hay red guardada, la placa abre el portal cautivo `ESP32CAM-XXXX`
+(clave del AP en el puerto serie) en `http://192.168.4.1` para introducir SSID y
+contraseña; también por consola: `wifi <ssid> <clave>`. Los equipos migrados
+conservan sus credenciales; las de fábrica históricas son **admin / esp32cam**.
 
 
 ## Qué incluye esta versión
 
 - **Arranque sin bucles**: si la cámara falla no reinicia; sirve diagnóstico por web y serie.
 - **WiFi no bloqueante** con reintentos y **portal cautivo** si no conecta
-  (red `ESP32CAM-XXXX`, WPA2 `esp32cam`, web en `http://192.168.4.1`; se cierra
-  tras 10 min sin uso y reintenta la red guardada).
+  (red `ESP32CAM-XXXX`, WPA2 con la clave del AP, web en `http://192.168.4.1`; se
+  cierra tras 10 min sin uso y reintenta la red guardada).
 - **mDNS** `esp32cam.local` (requiere `avahi` en el PC).
 - **Autenticación**: login con sesión (cookie `HttpOnly`, 12 h, hasta 4 sesiones) y
   **HTTP Basic** para scripts. La cookie se comparte entre puertos, así el `<img>`
@@ -192,8 +195,8 @@ Descubrimiento HA (`homeassistant/...`, retained): sensores RSSI/FPS/heap/uptime
 clientes/drops, binario de cámara, switch del LED, select de resolución, números de
 calidad y FPS, botones de captura/reinicio y cámara por snapshot.
 
-> Para probar se usó un broker temporal en `192.168.1.50:1884` (anónimo). En producción
-> apunta al Mosquitto de Home Assistant.
+> Para pruebas puede usarse un broker temporal en la LAN; en producción apunta al
+> Mosquitto de Home Assistant.
 
 ## Detección de movimiento
 

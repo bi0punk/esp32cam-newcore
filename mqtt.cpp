@@ -301,42 +301,71 @@ static void onMessage(char* topic, uint8_t* payload, unsigned int len) {
     return;
   }
 
-  cfg::Data& c = cfg::get();
+  // Validar sobre una copia y publicar de forma atomica (igual que la API).
+  cfg::Data cand;
+  cfg::snapshot(cand);
+  bool touched = false;
+  bool cameraTouched = false;
 
   if (d["led"].is<bool>()) {
     bool on = d["led"].as<bool>();
-    if (on && c.ledIntensity == 0) {
-      c.ledIntensity = 200;
+    if (on && cand.ledIntensity == 0) cand.ledIntensity = 200;
+    if (cfg::applyVar(cand, "led_enabled", on ? 1 : 0)) {
+      touched = true;
+      LOGF("[mqtt] led=%d", on);
     }
-    cfg::applyVar("led_enabled", on ? 1 : 0);
-    led::setIntensity(c.ledIntensity);
-    led::setEnabled(on);
-    cfg::markDirty();
-    LOGF("[mqtt] led=%d", on);
   }
 
   int res = d["resolution"] | -999;
   if (res != -999) {
-    if (cfg::applyVar("framesize", res)) {
-      camera::applyConfig();
-      hub::invalidateSnapshot();
-      cfg::markDirty();
+    if (cfg::applyVar(cand, "framesize", res)) {
+      touched = true;
+      cameraTouched = true;
       LOGF("[mqtt] resolucion=%d", res);
+    } else {
+      LOGF("[mqtt] resolucion invalida %d", res);
     }
   }
 
   int q = d["quality"] | -999;
-  if (q != -999 && cfg::applyVar("quality", q)) {
-    camera::applyConfig();
-    hub::invalidateSnapshot();
-    cfg::markDirty();
-    LOGF("[mqtt] calidad=%d", q);
+  if (q != -999) {
+    if (cfg::applyVar(cand, "quality", q)) {
+      touched = true;
+      cameraTouched = true;
+      LOGF("[mqtt] calidad=%d", q);
+    } else {
+      LOGF("[mqtt] calidad invalida %d", q);
+    }
   }
 
   int f = d["fps"] | -999;
-  if (f != -999 && cfg::applyVar("fps", f)) {
-    cfg::markDirty();
-    LOGF("[mqtt] fps=%d", f);
+  if (f != -999) {
+    if (cfg::applyVar(cand, "fps", f)) {
+      touched = true;
+      LOGF("[mqtt] fps=%d", f);
+    } else {
+      LOGF("[mqtt] fps invalido %d", f);
+    }
+  }
+
+  if (touched) {
+    if (!cfg::replace(cand)) {
+      LOGF("[mqtt] no se pudo persistir la configuracion");
+    } else {
+      if (cameraTouched) {
+        camera::applyConfig();
+        hub::invalidateSnapshot();
+        camera::Status cs = camera::status();
+        cfg::Data cur;
+        cfg::snapshot(cur);
+        if (cs.ready && (int)cur.framesize != cs.framesize) {
+          cur.framesize = (uint8_t)cs.framesize;
+          cfg::replace(cur);
+          LOGF("[mqtt] resolucion rechazada; restaurada %d", cs.framesize);
+        }
+      }
+      led::sync();
+    }
   }
 
   if (d["snapshot"].is<bool>() && d["snapshot"].as<bool>()) {

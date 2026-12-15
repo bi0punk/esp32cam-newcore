@@ -89,7 +89,11 @@ static void startPortal() {
   if (gPortalRunning) return;
 
   LOGL("[net] activando portal cautivo");
-  httpd::stop();  // libera el puerto 80 antes de WebServer
+  if (!httpd::stop()) {  // libera el puerto 80 antes de WebServer
+    LOGL("[net] portal pospuesto: el API sigue ocupado");
+    gSince = millis();   // se reintenta al vencer el timeout de conexión
+    return;
+  }
   stopPortal();
 
   WiFi.disconnect(true);

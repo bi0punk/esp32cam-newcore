@@ -69,8 +69,9 @@ void loop() {
   if (net::connected()) {
     IPAddress ip = net::ip();
     if (httpd::started() && ip != lastIp) {
-      LOGL("[http] IP cambió, reiniciando servidores");
-      httpd::stop();
+      if (httpd::stop()) {
+        LOGL("[http] IP cambió, reiniciando servidores");
+      }
     }
     if (!httpd::started() && millis() - lastHttpTry > 2000) {
       lastHttpTry = millis();

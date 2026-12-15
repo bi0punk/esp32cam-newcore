@@ -91,7 +91,7 @@ static void defaults() {
   g.ledIntensity = 0;
   g.otaArduino   = false;
   g.mqttEnabled  = false;
-  copyStr(g.mqttHost, sizeof(g.mqttHost), "192.168.1.50");
+  g.mqttHost[0] = '\0';
   g.mqttPort     = 1883;
   g.mqttUser[0]  = '\0';
   g.mqttPass[0]  = '\0';
@@ -120,7 +120,6 @@ static void clampValues(Data& d) {
   if (d.ssid[0]     == '\0') copyStr(d.ssid,     sizeof(d.ssid),     DEF_WIFI_SSID);
   if (d.authUser[0] == '\0') copyStr(d.authUser, sizeof(d.authUser), DEF_AUTH_USER);
   if (d.apPass[0]   == '\0') copyStr(d.apPass,   sizeof(d.apPass),   DEF_AP_PASS);
-  if (d.mqttHost[0] == '\0') copyStr(d.mqttHost, sizeof(d.mqttHost), "192.168.1.50");
   if (d.mqttBase[0] == '\0') copyStr(d.mqttBase, sizeof(d.mqttBase), uniqueMqttBase());
   if (d.mqttDiscPrefix[0] == '\0') copyStr(d.mqttDiscPrefix, sizeof(d.mqttDiscPrefix), "homeassistant");
   if (d.mqttDevName[0] == '\0') copyStr(d.mqttDevName, sizeof(d.mqttDevName), uniqueMqttName());
@@ -186,7 +185,7 @@ static bool readLegacy(Data& d, bool& found) {
   d.ledIntensity = prefs.getUChar("ledi", 0);
   d.otaArduino   = prefs.getBool("otaa", false);
   d.mqttEnabled  = prefs.getBool("mqen", false);
-  copyStr(d.mqttHost, sizeof(d.mqttHost), prefs.getString("mqhost", "192.168.1.50"));
+  copyStr(d.mqttHost, sizeof(d.mqttHost), prefs.getString("mqhost", ""));
   d.mqttPort     = prefs.getUShort("mqport", 1883);
   copyStr(d.mqttUser, sizeof(d.mqttUser), prefs.getString("mquser", ""));
   copyStr(d.mqttPass, sizeof(d.mqttPass), prefs.getString("mqpass", ""));
@@ -385,6 +384,21 @@ bool replace(const Data& d) {
     gRevision = prevRev;
     gActiveSlot = prevSlot;
   }
+  unlock();
+  return ok;
+}
+
+bool snapshot(Data& out) {
+  lock();
+  out = g;
+  unlock();
+  return true;
+}
+
+bool setString(const char* key, const char* value) {
+  lock();
+  bool ok = setString(g, key, value);
+  if (ok) markDirty();
   unlock();
   return ok;
 }

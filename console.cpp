@@ -15,7 +15,6 @@ static char   gLine[128];
 static size_t gLen = 0;
 
 static void help() {
-  LOGL();
   LOGL("Comandos:");
   LOGL("  status                      estado general");
   LOGL("  wifi <ssid> <pass>          guardar red y reiniciar");
@@ -23,13 +22,11 @@ static void help() {
   LOGL("  auth <usuario> <clave>      cambiar credenciales HTTP");
   LOGL("  reboot                      reiniciar");
   LOGL("  reset si                    reset de fábrica");
-  LOGL();
 }
 
 static void printStatus() {
   cfg::Data& c = cfg::get();
   camera::Status cs = camera::status();
-  LOGL();
   LOGF("fw=%s  uptime=%lus  heap=%uKB  psram=%uKB\n",
                 FW_VERSION, millis() / 1000, ESP.getFreeHeap() / 1024,
                 ESP.getFreePsram() / 1024);
@@ -43,7 +40,6 @@ static void printStatus() {
   LOGF("cfg=%s rev=%u legacy=%d dirty=%d\n", cfg::sourceName(),
                 (unsigned)cfg::revision(), (int)cfg::legacyBackup(), (int)cfg::dirty());
   if (c.ledIntensity > 0) LOGF("led=%u (manual=%d)\n", c.ledIntensity, c.ledEnabled);
-  LOGL();
 }
 
 static void process(char* line) {
@@ -68,26 +64,28 @@ static void process(char* line) {
     printStatus();
   } else if (!strcmp(cmd, "wifi")) {
     if (argc < 3) { LOGL("uso: wifi <ssid> <pass>"); return; }
-    strncpy(cfg::get().ssid, argv[1], sizeof(cfg::get().ssid) - 1);
-    cfg::get().ssid[sizeof(cfg::get().ssid) - 1] = '\0';
-    strncpy(cfg::get().pass, argv[2], sizeof(cfg::get().pass) - 1);
-    cfg::get().pass[sizeof(cfg::get().pass) - 1] = '\0';
+    if (!cfg::setString("ssid", argv[1]) || !cfg::setString("pass", argv[2])) {
+      LOGL("SSID o clave invalidos");
+      return;
+    }
     cfg::save();
     LOGF("WiFi guardado: %s. Reiniciando...\n", cfg::get().ssid);
     delay(300);
     ESP.restart();
   } else if (!strcmp(cmd, "host")) {
     if (argc < 2) { LOGL("uso: host <nombre>"); return; }
-    strncpy(cfg::get().hostname, argv[1], sizeof(cfg::get().hostname) - 1);
-    cfg::get().hostname[sizeof(cfg::get().hostname) - 1] = '\0';
+    if (!cfg::setString("hostname", argv[1])) {
+      LOGL("hostname invalido (1-31, letras/numeros/guion)");
+      return;
+    }
     cfg::save();
     LOGF("hostname=%s (aplica tras reiniciar)\n", cfg::get().hostname);
   } else if (!strcmp(cmd, "auth")) {
     if (argc < 3) { LOGL("uso: auth <usuario> <clave>"); return; }
-    strncpy(cfg::get().authUser, argv[1], sizeof(cfg::get().authUser) - 1);
-    cfg::get().authUser[sizeof(cfg::get().authUser) - 1] = '\0';
-    strncpy(cfg::get().authPass, argv[2], sizeof(cfg::get().authPass) - 1);
-    cfg::get().authPass[sizeof(cfg::get().authPass) - 1] = '\0';
+    if (!cfg::setString("authUser", argv[1]) || !cfg::setString("authPass", argv[2])) {
+      LOGL("usuario (3-31) o clave (4-63) invalidos");
+      return;
+    }
     cfg::save();
     httpd::invalidateSessions();
     LOGL("credenciales HTTP actualizadas; sesiones cerradas");
