@@ -26,6 +26,12 @@ Todas las versiones relevantes de **esp32cam-newcore**.
 - README, CHANGELOG y `docs/API.md` actualizados; `check_secrets.py` escanea
   también todos los blobs del historial de git.
 
+### Documentación
+
+- README y guías recortados (1.128 → ~600 líneas): sin duplicados ni detalles
+  internos. `docs/HA_MIGRATION.md` queda como nota en `docs/API.md`;
+  `docs/RESISTANCE.md` se elimina (`tools/resistance.py --help` como referencia).
+
 ## [2.1.1] — 2026-12-15
 
 ### Seguridad

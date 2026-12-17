@@ -3,21 +3,15 @@
 ## Modelo de confianza
 
 El firmware está pensado para una **LAN de confianza**. HTTP, MJPEG y MQTT van
-sin TLS en el tramo final al dispositivo. No exponer los puertos 80/81/1883 a
-Internet ni a redes no confiables.
-
-Para acceso remoto o redes hostiles, usar un **gateway TLS** y segmentación:
+sin TLS en el tramo final al dispositivo: no exponer los puertos 80/81/1883 a
+Internet ni a redes no confiables. Para acceso remoto, usar gateway TLS y
+segmentación:
 
 ```text
 cliente -> HTTPS/TLS -> reverse proxy / VPN -> LAN aislada -> ESP32-CAM
 ```
 
 ## HTTPS con reverse proxy
-
-El proxy termina TLS y reenvía al dispositivo. Mantiene cookie/Basic, CSP y el
-stream MJPEG.
-
-### Caddy
 
 ```caddyfile
 cam.example.com {
@@ -28,70 +22,43 @@ cam.example.com {
 }
 ```
 
-### nginx
-
-```nginx
-server {
-    listen 443 ssl;
-    server_name cam.example.com;
-    # ssl_certificate / ssl_certificate_key ...
-
-    location = /stream {
-        proxy_pass http://192.168.1.50:81;
-        proxy_buffering off;
-        proxy_read_timeout 1h;
-    }
-    location / {
-        proxy_pass http://192.168.1.50:80;
-        proxy_set_header Host $host;
-    }
-}
-```
+Con nginx: `location = /stream` hacia `http://<ip>:81` con `proxy_buffering off`
+y el resto hacia `http://<ip>:80`.
 
 - Restringir el proxy a usuarios autorizados (VPN, mTLS o auth del proxy).
-- No cachear respuestas autenticadas ni el stream.
-- El dispositivo sigue usando su cookie de sesión; el proxy no debe reescribir
-  `Set-Cookie` ni `Authorization`.
-- La UI detecta HTTPS y pide el stream en `/stream` (mismo origen, sin contenido
-  mixto); en acceso directo por HTTP usa `http://<ip>:81/stream`.
+- No cachear respuestas autenticadas ni el stream; no reescribir `Set-Cookie`
+  ni `Authorization`.
+- La UI detecta HTTPS y pide el stream en `/stream` (mismo origen); en acceso
+  directo por HTTP usa `http://<ip>:81/stream`.
 
 ## MQTT con TLS
 
-Opciones recomendadas, en orden:
-
-1. Broker MQTT con TLS verificado en un gateway y la cámara en una VLAN
-   aislada que solo alcanza ese broker.
-2. Bridge TLS desde un broker local al broker principal.
-3. Si el tramo final queda en claro, documentar la VLAN, el firewall y el TLS
-   del gateway; asumir que quien vea ese tramo puede leer las credenciales MQTT.
-
-El firmware no implementa TLS MQTT propio en esta versión. No usar credenciales
-MQTT compartidas con otros servicios.
+El firmware no implementa TLS MQTT propio. Recomendado: broker con TLS en un
+gateway y la cámara en una VLAN aislada que solo lo alcanza, o un bridge TLS
+local hacia el broker principal. Si el tramo final va en claro, documentar VLAN
+y firewall, y no reutilizar credenciales MQTT de otros servicios.
 
 ## Firewall y segmentación
 
-- Bloquear todo el tráfico entrante a la cámara salvo el proxy/VPN.
-- Permitir salida solo a broker MQTT, NTP y actualizaciones si se usan.
-- No publicar 80/81/1883 con port forwarding.
-- Separar cámaras de equipos de usuario en una VLAN.
-- Deshabilitar UPnP en el router.
+- Bloquear todo el tráfico entrante salvo el proxy/VPN; no publicar 80/81/1883
+  (ni activar UPnP).
+- Separar las cámaras en una VLAN propia.
+- Permitir salida solo al broker MQTT/NTP si se usan.
 
 ## Límites conocidos
 
 - HTTP/MJPEG/MQTT sin TLS en el dispositivo.
 - OTA con SHA-256 opcional verifica integridad del transporte, **no firma** ni
-  autentica al publicador; descargar binarios del release oficial y comparar el
-  manifiesto.
-- No hay secure boot ni cifrado de NVS; el acceso físico permite extraer
-  credenciales.
-- La recuperación USB sigue siendo la vía de rescate ante un OTA fallido.
+  autentica al publicador: descargar binarios del release oficial y comprobar
+  `manifest.json`.
+- Sin secure boot ni cifrado de NVS: el acceso físico permite extraer
+  credenciales. La recuperación USB es la vía de rescate ante un OTA fallido.
 
 ## Checklist mínima
 
 - [ ] Credenciales únicas y cambiadas en el primer uso.
-- [ ] AP de rescate con clave propia; portal solo en uso local.
+- [ ] AP de rescate con clave propia.
 - [ ] Puertos 80/81/1883 no expuestos a Internet.
 - [ ] HTTPS terminado en proxy/VPN con acceso restringido.
 - [ ] MQTT con TLS en gateway o VLAN aislada documentada.
-- [ ] Releases descargados del repositorio oficial y `manifest.json` verificado.
-- [ ] Copia de configuración/credenciales y procedimiento USB probado.
+- [ ] Binarios del release oficial con `manifest.json` verificado y rescate USB probado.
