@@ -57,8 +57,41 @@ def check_tokens():
     return errors
 
 
+def iter_history_blobs():
+    """Contenido de todos los blobs alcanzables del repositorio (si hay .git)."""
+    if not (ROOT / ".git").exists():
+        return
+    listing = subprocess.run(["git", "-C", str(ROOT), "rev-list", "--objects", "--all"],
+                             capture_output=True, text=True)
+    if listing.returncode != 0:
+        return
+    for line in listing.stdout.splitlines():
+        parts = line.split(" ", 1)
+        sha = parts[0]
+        check = subprocess.run(
+            ["git", "-C", str(ROOT), "cat-file", "-t", sha],
+            capture_output=True, text=True)
+        if check.stdout.strip() != "blob":
+            continue
+        blob = subprocess.run(["git", "-C", str(ROOT), "cat-file", "blob", sha],
+                              capture_output=True)
+        if blob.returncode == 0 and 0 < len(blob.stdout) <= 5 * 1024 * 1024:
+            yield sha, blob.stdout
+
+
+def check_history():
+    errors = []
+    for sha, raw in iter_history_blobs():
+        data = raw.decode("utf-8", errors="ignore")
+        for m in TOKEN_RE.finditer(data):
+            if hashlib.sha256(m.group(0).encode()).hexdigest() in FORBIDDEN_TOKEN_HASHES:
+                errors.append(f"historial git: blob {sha[:10]} contiene un secreto comprometido")
+                break
+    return errors
+
+
 def main():
-    errors = check_defaults() + check_tokens()
+    errors = check_defaults() + check_tokens() + check_history()
     if errors:
         for e in errors:
             print("SECRET:", e, file=sys.stderr)

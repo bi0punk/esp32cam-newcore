@@ -25,7 +25,8 @@ static void help() {
 }
 
 static void printStatus() {
-  cfg::Data& c = cfg::get();
+  cfg::Data c;
+  cfg::snapshot(c);
   camera::Status cs = camera::status();
   LOGF("fw=%s  uptime=%lus  heap=%uKB  psram=%uKB\n",
                 FW_VERSION, millis() / 1000, ESP.getFreeHeap() / 1024,
@@ -64,29 +65,44 @@ static void process(char* line) {
     printStatus();
   } else if (!strcmp(cmd, "wifi")) {
     if (argc < 3) { LOGL("uso: wifi <ssid> <pass>"); return; }
-    if (!cfg::setString("ssid", argv[1]) || !cfg::setString("pass", argv[2])) {
-      LOGL("SSID o clave invalidos");
-      return;
-    }
-    cfg::save();
+    bool valid = true;
+    bool saved = cfg::update([&](cfg::Data& live) {
+      cfg::Data d = live;
+      valid = cfg::setString(d, "ssid", argv[1]) && cfg::setString(d, "pass", argv[2]);
+      if (!valid) return false;
+      live = d;
+      return true;
+    });
+    if (!valid) { LOGL("SSID o clave invalidos"); return; }
+    if (!saved) { LOGL("no se pudo guardar la configuracion"); return; }
     LOGF("WiFi guardado: %s. Reiniciando...\n", cfg::get().ssid);
     delay(300);
     ESP.restart();
   } else if (!strcmp(cmd, "host")) {
     if (argc < 2) { LOGL("uso: host <nombre>"); return; }
-    if (!cfg::setString("hostname", argv[1])) {
-      LOGL("hostname invalido (1-31, letras/numeros/guion)");
-      return;
-    }
-    cfg::save();
+    bool valid = true;
+    bool saved = cfg::update([&](cfg::Data& live) {
+      cfg::Data d = live;
+      valid = cfg::setString(d, "hostname", argv[1]);
+      if (!valid) return false;
+      live = d;
+      return true;
+    });
+    if (!valid) { LOGL("hostname invalido (1-31, letras/numeros/guion)"); return; }
+    if (!saved) { LOGL("no se pudo guardar la configuracion"); return; }
     LOGF("hostname=%s (aplica tras reiniciar)\n", cfg::get().hostname);
   } else if (!strcmp(cmd, "auth")) {
     if (argc < 3) { LOGL("uso: auth <usuario> <clave>"); return; }
-    if (!cfg::setString("authUser", argv[1]) || !cfg::setString("authPass", argv[2])) {
-      LOGL("usuario (3-31) o clave (4-63) invalidos");
-      return;
-    }
-    cfg::save();
+    bool valid = true;
+    bool saved = cfg::update([&](cfg::Data& live) {
+      cfg::Data d = live;
+      valid = cfg::setString(d, "authUser", argv[1]) && cfg::setString(d, "authPass", argv[2]);
+      if (!valid) return false;
+      live = d;
+      return true;
+    });
+    if (!valid) { LOGL("usuario (3-31) o clave (4-63) invalidos"); return; }
+    if (!saved) { LOGL("no se pudo guardar la configuracion"); return; }
     httpd::invalidateSessions();
     LOGL("credenciales HTTP actualizadas; sesiones cerradas");
   } else if (!strcmp(cmd, "reboot")) {

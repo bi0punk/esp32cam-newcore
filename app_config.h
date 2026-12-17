@@ -5,7 +5,7 @@
 // Identidad del firmware
 // ---------------------------------------------------------------------------
 #define FW_NAME     "ESP32-CAM"
-#define FW_VERSION  "2.1.1"
+#define FW_VERSION  "2.1.2"
 #define FW_BOARD    "AI Thinker ESP32-CAM"
 
 // ---------------------------------------------------------------------------

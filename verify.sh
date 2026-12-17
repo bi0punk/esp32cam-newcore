@@ -134,6 +134,19 @@ else
   bad "revisión estable sin cambios ($REV0 -> $REV1, HTTP $C)"
 fi
 
+# Regresión: un POST con SOLO campos ROI debe persistirse (no descartarse).
+read -r ROI_X ROI_Y ROI_W ROI_H <<EOF
+$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1]))["motion"]; print(m["roi_x"],m["roi_y"],m["roi_w"],m["roi_h"])' "$TMP/status2.json")
+EOF
+NEW_X=10; [ "$ROI_X" = "10" ] && NEW_X=20
+C="$(http "$TMP/roi.json" -u "$AUTH" -H 'Content-Type: application/json' \
+  -d "{\"motionRoiX\":$NEW_X,\"motionRoiY\":10,\"motionRoiW\":50,\"motionRoiH\":50}" "$BASE/api/v1/config")"
+http "$TMP/status_roi.json" -u "$AUTH" "$BASE/api/v1/status" >/dev/null
+json_ok "ROI solo se persiste" "$TMP/status_roi.json" \
+  'import json,sys; s=json.load(open(sys.argv[1])); c=s["config"]; m=s["motion"]; assert c["motionRoiX"]=='"$NEW_X"' and c["motionRoiY"]==10 and c["motionRoiW"]==50 and c["motionRoiH"]==50 and m["roi_x"]=='"$NEW_X"''
+http "$TMP/roi_restore.json" -u "$AUTH" -H 'Content-Type: application/json' \
+  -d "{\"motionRoiX\":$ROI_X,\"motionRoiY\":$ROI_Y,\"motionRoiW\":$ROI_W,\"motionRoiH\":$ROI_H}" "$BASE/api/v1/config" >/dev/null
+
 C="$(http "$TMP/snap.jpg" -D "$TMP/snap.hdr" -u "$AUTH" "$BASE/api/v1/snapshot")"
 if [ "$C" = 200 ] && grep -qi '^Content-Type: image/jpeg' "$TMP/snap.hdr" \
    && python3 -c 'import sys; assert open(sys.argv[1],"rb").read(2)==b"\xff\xd8"' "$TMP/snap.jpg" 2>/dev/null; then

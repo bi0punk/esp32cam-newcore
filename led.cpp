@@ -50,16 +50,6 @@ void sync() {
   applyDuty();
 }
 
-void setIntensity(uint8_t v) {
-  cfg::applyVar("led_intensity", (int)v);
-  sync();
-}
-
-void setEnabled(bool on) {
-  cfg::applyVar("led_enabled", on ? 1 : 0);
-  sync();
-}
-
 int  streamClients() { return hub::activeClients(); }
 bool isOn()          { return gDuty.load() > 0; }
 int  duty()          { return gDuty.load(); }

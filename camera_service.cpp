@@ -70,7 +70,8 @@ static void scheduleRetry(State state) {
 }
 
 static camera_config_t buildConfig(int fsOverride = -1) {
-  cfg::Data& c = cfg::get();
+  cfg::Data c;
+  cfg::snapshot(c);
   int framesize = (fsOverride >= 0) ? fsOverride : (int)c.framesize;
 
   camera_config_t config;
@@ -113,7 +114,8 @@ static camera_config_t buildConfig(int fsOverride = -1) {
 static bool applySensorSettings(int fsOverride = -1) {
   sensor_t* s = esp_camera_sensor_get();
   if (!s) return false;
-  cfg::Data& c = cfg::get();
+  cfg::Data c;
+  cfg::snapshot(c);
   int framesize = (fsOverride >= 0) ? fsOverride : (int)c.framesize;
 
   bool ok = true;

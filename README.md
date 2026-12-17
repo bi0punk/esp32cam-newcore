@@ -3,7 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-ESP32-blue)
 ![Core](https://img.shields.io/badge/arduino--esp32-3.3.10-orange)
-![Version](https://img.shields.io/badge/version-2.1.0-orange)
+![Version](https://img.shields.io/badge/version-2.1.2-orange)
 
 Firmware modular para la **AI Thinker ESP32-CAM** (OV2640, 4 MB flash, 4 MB PSRAM):
 stream MJPEG multi-cliente, OTA, API autenticada, UI web y métricas Prometheus.
@@ -22,6 +22,8 @@ stream MJPEG multi-cliente, OTA, API autenticada, UI web y métricas Prometheus.
 | F7 | Detección de movimiento + ROI | ✅ |
 | F8 | Revisión, CI, documentación y release 2.0.0 | ✅ |
 | 2.1.0 | Portal seguro, sesiones, MQTT en tarea, OTA asíncrona y credenciales únicas | ✅ |
+| 2.1.1 | Sin credenciales por defecto, historial purgado, parada HTTP coordinada | ✅ |
+| 2.1.2 | Fix ROI, login con límite de intentos, config transaccional, stream tras HTTPS | ✅ |
 
 ## Documentación
 

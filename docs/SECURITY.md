@@ -52,6 +52,8 @@ server {
 - No cachear respuestas autenticadas ni el stream.
 - El dispositivo sigue usando su cookie de sesión; el proxy no debe reescribir
   `Set-Cookie` ni `Authorization`.
+- La UI detecta HTTPS y pide el stream en `/stream` (mismo origen, sin contenido
+  mixto); en acceso directo por HTTP usa `http://<ip>:81/stream`.
 
 ## MQTT con TLS
 

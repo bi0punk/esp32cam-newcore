@@ -83,6 +83,20 @@ int main() {
   CHECK(cfg::setString(d, "mqttHost", ""));
   CHECK(!cfg::setString(d, "mqttBase", ""));
 
+  // Charset: hostname (alfanumerico y guion) y topics MQTT de un nivel.
+  CHECK(cfg::setString(d, "hostname", "esp32-cam-1"));
+  CHECK(!cfg::setString(d, "hostname", "-cam"));
+  CHECK(!cfg::setString(d, "hostname", "cam-"));
+  CHECK(!cfg::setString(d, "hostname", "cam local"));
+  CHECK(!cfg::setString(d, "hostname", "cam.local"));
+  CHECK(std::strcmp(d.hostname, "esp32-cam-1") == 0);
+  CHECK(cfg::setString(d, "mqttBase", "esp32cam_C40A24"));
+  CHECK(!cfg::setString(d, "mqttBase", "esp32/cam"));
+  CHECK(!cfg::setString(d, "mqttBase", "esp32#"));
+  CHECK(!cfg::setString(d, "mqttDiscPrefix", "home assistant"));
+  CHECK(!cfg::setString(d, "mqttDiscPrefix", "homeassistant/+"));
+  CHECK(std::strcmp(d.mqttBase, "esp32cam_C40A24") == 0);
+
   // Claves desconocidas.
   CHECK(!cfg::applyVar(d, "bogus", 1));
   CHECK(!cfg::setString(d, "bogus", "x"));

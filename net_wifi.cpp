@@ -197,18 +197,25 @@ static void onConnected() {
 }
 
 void begin() {
-  cfg::Data& c = cfg::get();
+  cfg::Data c;
+  cfg::snapshot(c);
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(c.hostname);
   WiFi.setAutoReconnect(true);
   WiFi.setSleep(false);
 
-  LOGF("[net] conectando a '%s'\n", c.ssid);
-  WiFi.begin(c.ssid, c.pass);
   gState  = State::Connecting;
   gSince  = millis();
   gRetries = 0;
+  if (c.ssid[0] == '\0') {
+    LOGL("[net] sin red configurada; abriendo portal cautivo");
+    startPortal();
+    return;
+  }
+
+  LOGF("[net] conectando a '%s'\n", c.ssid);
+  WiFi.begin(c.ssid, c.pass);
 }
 
 void loop() {
@@ -218,7 +225,8 @@ void loop() {
     case State::Connecting:
       if (WiFi.status() == WL_CONNECTED) {
         onConnected();
-      } else if (now - gSince > WIFI_CONNECT_TIMEOUT_MS) {
+      } else if (now - gSince > WIFI_CONNECT_TIMEOUT_MS ||
+                 (cfg::get().ssid[0] == '\0' && now - gSince > 1000)) {
         gRetries++;
         if (gRetries >= 3) {
           startPortal();

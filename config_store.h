@@ -1,5 +1,6 @@
 #pragma once
 #include <Arduino.h>
+#include <functional>
 #include "config_data.h"
 #include "config_validate.h"
 
@@ -22,6 +23,12 @@ bool        legacyBackup(); // claves v1 conservadas para rollback
 // Publica y persiste una copia ya validada. Devuelve false si la escritura
 // o su verificación fallan; en ese caso conserva la revisión anterior.
 bool replace(const Data& d);
+
+// Mutación atómica bajo lock: fn recibe la configuración viva, devuelve true
+// si la modificó (se persiste con verificación y rollback si falla). Si fn
+// devuelve false no hay cambios y se devuelve true. Devuelve false solo si la
+// persistencia falló.
+bool update(const std::function<bool(Data&)>& fn);
 
 // Copia consistente de la configuración (lectores que no deban ver escrituras
 // a medias).

@@ -26,17 +26,15 @@ static bool validHostname(const char* s) {
   return s[0] != '-' && s[n - 1] != '-';
 }
 
-// Prefijo/base de topics MQTT: letras, digitos, '-', '_' y '/' sin vacios.
+// Prefijo/base de topics MQTT: un solo nivel, letras/digitos/'-'/'_'.
 static bool validTopicPath(const char* s) {
   size_t n = strlen(s);
   if (n < 1 || n > 31) return false;
-  if (s[0] == '/' || s[n - 1] == '/') return false;
   for (size_t i = 0; i < n; i++) {
     char c = s[i];
     bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-              (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '/';
+              (c >= '0' && c <= '9') || c == '-' || c == '_';
     if (!ok) return false;
-    if (c == '/' && s[i + 1] == '/') return false;
   }
   return true;
 }

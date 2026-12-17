@@ -71,14 +71,6 @@ static inline int luma(uint16_t p) {
   return ((r << 3) * 299 + (g << 2) * 587 + (b << 3) * 114) / 1000;
 }
 
-static void addHistory(uint32_t ms, uint8_t ratio) {
-  portENTER_CRITICAL(&gMux);
-  gHist[gHistHead] = { ms, ratio };
-  gHistHead = (gHistHead + 1) % HIST;
-  if (gHistCount < HIST) gHistCount++;
-  portEXIT_CRITICAL(&gMux);
-}
-
 static void fireEvent(uint8_t ratio) {
   uint32_t now = millis();
   portENTER_CRITICAL(&gMux);
@@ -95,9 +87,9 @@ static void fireEvent(uint8_t ratio) {
 }
 
 static void compare() {
-  cfg::Data& c = cfg::get();
-
   if (gW == 0 || gH == 0) return;
+  cfg::Data c;
+  cfg::snapshot(c);
 
   int x0 = (int)c.motionRoiX * gW / 100;
   int y0 = (int)c.motionRoiY * gH / 100;
@@ -186,7 +178,8 @@ static bool decode(const uint8_t* jpg, size_t len) {
 
 static void task(void*) {
   for (;;) {
-    cfg::Data& c = cfg::get();
+    cfg::Data c;
+    cfg::snapshot(c);
 
     if (!gReady || !c.motionEnabled) {
       gActive = false;

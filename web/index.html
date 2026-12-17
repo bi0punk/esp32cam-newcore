@@ -904,9 +904,14 @@ $('#otaBtn').onclick = () => {
 };
 
 /* ---------- live ---------- */
+function streamUrl(){
+  // Tras un proxy HTTPS el stream se sirve en el mismo origen (/stream);
+  // en acceso directo por HTTP usa el servidor de stream del puerto 81.
+  return location.protocol === 'https:' ? '/stream' : `http://${location.hostname}:81/stream`;
+}
 function startStream(){
   const img = $('#stream');
-  const url = `http://${location.hostname}:81/stream`;
+  const url = streamUrl();
   img.onerror = () => setTimeout(() => { if (!S.paused) img.src = url + '?t=' + Date.now(); }, 3000);
   img.src = url + '?t=' + Date.now();
 }

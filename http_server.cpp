@@ -80,6 +80,14 @@ struct Session {
 static Session gSessions[SESSION_MAX];
 static portMUX_TYPE gSessMux = portMUX_INITIALIZER_UNLOCKED;
 
+// Limite de intentos fallidos de login (ventana deslizante simple, sin bloquear
+// el servidor).
+static portMUX_TYPE gLoginMux = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t gLoginFails = 0;
+static uint32_t gLoginWindow = 0;
+static constexpr uint32_t LOGIN_WINDOW_MS = 60000;
+static constexpr uint32_t LOGIN_MAX_FAILS = 10;
+
 static const char* BOUNDARY = "123456789000000000000987654321";
 static const char* STREAM_CT = "multipart/x-mixed-replace;boundary=123456789000000000000987654321";
 static const char* STREAM_PART = "Content-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n";
@@ -263,6 +271,7 @@ static esp_err_t sendJson(httpd_req_t* req, JsonDocument& doc, int code = 200) {
   if (code == 200) st = "200 OK";
   else if (code == 400) st = "400 Bad Request";
   else if (code == 401) st = "401 Unauthorized";
+  else if (code == 429) st = "429 Too Many Requests";
   else if (code == 503) st = "503 Service Unavailable";
   httpd_resp_set_status(req, st);
   httpd_resp_set_type(req, "application/json");
@@ -330,7 +339,8 @@ static bool parseStrictInt(const char* s, int* out) {
 // JSON de estado
 // ---------------------------------------------------------------------------
 static void fillCameraStatus(JsonObject o) {
-  cfg::Data& c = cfg::get();
+  cfg::Data c;
+  cfg::snapshot(c);
   camera::Status cs = camera::status();
 
   o["ready"]    = cs.ready;
@@ -395,6 +405,8 @@ static const char* resetReasonStr(int r) {
 }
 
 static void addSystemStatus(JsonDocument& d) {
+  cfg::Data c;
+  cfg::snapshot(c);
   d["fw"]      = FW_VERSION;
   d["board"]   = FW_BOARD;
   d["build"]   = __DATE__ " " __TIME__;
@@ -405,7 +417,7 @@ static void addSystemStatus(JsonDocument& d) {
   d["phy"]     = net::phy();
   d["channel"] = net::channel();
   d["ip"]      = net::ip().toString();
-  d["hostname"] = cfg::get().hostname;
+  d["hostname"] = c.hostname;
   d["net"]     = net::stateName();
   d["retries"] = net::retries();
   d["clients"] = led::streamClients();
@@ -422,21 +434,21 @@ static void addSystemStatus(JsonDocument& d) {
   mo["events"]      = ms.events;
   mo["last_ms"]     = ms.lastEventMs;
   mo["ratio"]       = ms.ratio;
-  mo["sensitivity"] = cfg::get().motionSensitivity;
-  mo["cooldown"]    = cfg::get().motionCooldown;
-  mo["roi_x"]       = cfg::get().motionRoiX;
-  mo["roi_y"]       = cfg::get().motionRoiY;
-  mo["roi_w"]       = cfg::get().motionRoiW;
-  mo["roi_h"]       = cfg::get().motionRoiH;
+  mo["sensitivity"] = c.motionSensitivity;
+  mo["cooldown"]    = c.motionCooldown;
+  mo["roi_x"]       = c.motionRoiX;
+  mo["roi_y"]       = c.motionRoiY;
+  mo["roi_w"]       = c.motionRoiW;
+  mo["roi_h"]       = c.motionRoiH;
 
   mqtt::Stats mq = mqtt::stats();
   JsonObject m = d["mqtt"].to<JsonObject>();
   m["enabled"]   = mq.enabled;
   m["running"]   = mq.running;
   m["connected"] = mq.connected;
-  m["host"]      = cfg::get().mqttHost;
-  m["port"]      = cfg::get().mqttPort;
-  m["base"]      = cfg::get().mqttBase;
+  m["host"]      = c.mqttHost;
+  m["port"]      = c.mqttPort;
+  m["base"]      = c.mqttBase;
   m["client_id"] = mqtt::clientId();
   m["boot_id"]   = mq.bootId;
   m["event_seq"] = mq.eventSeq;
@@ -461,7 +473,8 @@ static void addSystemStatus(JsonDocument& d) {
 
 static void addConfigJson(JsonDocument& d) {
   JsonObject o = d["config"].to<JsonObject>();
-  cfg::Data& c = cfg::get();
+  cfg::Data c;
+  cfg::snapshot(c);
   o["ssid"]     = c.ssid;
   o["hostname"] = c.hostname;
   o["authUser"] = c.authUser;
@@ -504,6 +517,23 @@ static void addConfigJson(JsonDocument& d) {
 // Handlers
 // ---------------------------------------------------------------------------
 static esp_err_t apiLogin(httpd_req_t* req) {
+  uint32_t now = millis();
+  uint32_t fails = 0;
+  portENTER_CRITICAL(&gLoginMux);
+  if (now - gLoginWindow > LOGIN_WINDOW_MS) {
+    gLoginWindow = now;
+    gLoginFails = 0;
+  }
+  fails = gLoginFails;
+  portEXIT_CRITICAL(&gLoginMux);
+  if (fails >= LOGIN_MAX_FAILS) {
+    httpd_resp_set_hdr(req, "Retry-After", "60");
+    JsonDocument r;
+    r["ok"] = false;
+    r["error"] = "demasiados intentos; espera un minuto";
+    return sendJson(req, r, 429);
+  }
+
   int len = 0;
   char* body = readBody(req, &len);
   if (!body) return badRequest(req, "body invalido");
@@ -517,12 +547,19 @@ static esp_err_t apiLogin(httpd_req_t* req) {
   const char* pass = d["pass"] | "";
 
   if (strcmp(user, cfg::get().authUser) != 0 || strcmp(pass, cfg::get().authPass) != 0) {
-    delay(500);   // frena fuerza bruta
+    portENTER_CRITICAL(&gLoginMux);
+    gLoginFails++;
+    portEXIT_CRITICAL(&gLoginMux);
     JsonDocument r;
     r["ok"] = false;
     r["error"] = "credenciales invalidas";
     return sendJson(req, r, 401);
   }
+
+  portENTER_CRITICAL(&gLoginMux);
+  gLoginFails = 0;
+  gLoginWindow = now;
+  portEXIT_CRITICAL(&gLoginMux);
 
   char tok[33];
   createSession(tok, sizeof(tok));
@@ -599,14 +636,16 @@ static esp_err_t apiConfigGet(httpd_req_t* req) {
 // persiste el valor efectivo para que config y hardware coincidan.
 static bool reconcileFramesize() {
   camera::Status cs = camera::status();
-  cfg::Data cur;
-  cfg::snapshot(cur);
-  if (cs.ready && (int)cur.framesize != cs.framesize) {
-    cur.framesize = (uint8_t)cs.framesize;
-    cfg::replace(cur);
-    return false;
-  }
-  return true;
+  if (!cs.ready) return true;
+  bool changed = false;
+  bool ok = cfg::update([&](cfg::Data& live) {
+    if ((int)live.framesize == cs.framesize) return false;
+    live.framesize = (uint8_t)cs.framesize;
+    changed = true;
+    return true;
+  });
+  if (changed) LOGF("[cfg] resolucion rechazada; persistida la efectiva %d", cs.framesize);
+  return !changed && ok;
 }
 
 static esp_err_t apiConfigPost(httpd_req_t* req) {
@@ -623,69 +662,83 @@ static esp_err_t apiConfigPost(httpd_req_t* req) {
 
   if (!d.is<JsonObject>()) return badRequest(req, "se esperaba un objeto");
 
-  // 1) Validar todo sobre una copia: si algo falla, ni RAM ni NVS cambian.
-  cfg::Data candidate = cfg::get();
+  // 1+2) Validar y publicar de forma atomica bajo el lock de configuracion:
+  // si algo falla no cambian ni la RAM ni la NVS.
+  bool valid = true;
+  const char* errField = nullptr;
+  const char* errMsg = nullptr;
   bool configTouched = false;
   bool reboot = false;
   bool mqttTouched = false;
   bool authTouched = false;
-  bool roiTouched = false;
-  int rx = candidate.motionRoiX, ry = candidate.motionRoiY;
-  int rw = candidate.motionRoiW, rh = candidate.motionRoiH;
 
-  for (JsonPair kv : d.as<JsonObject>()) {
-    const char* key = kv.key().c_str();
-    JsonVariant v = kv.value();
+  bool persisted = cfg::update([&](cfg::Data& live) {
+    cfg::Data candidate = live;
+    bool touched = false;
+    bool roiTouched = false;
+    bool rb = false, mqtt = false, auth = false;
+    int rx = candidate.motionRoiX, ry = candidate.motionRoiY;
+    int rw = candidate.motionRoiW, rh = candidate.motionRoiH;
 
-    // ROI de movimiento: se valida como conjunto.
-    if (strncmp(key, "motionRoi", 9) == 0) {
-      if (!v.is<int>()) return badField(req, key, "se esperaba un entero");
+    for (JsonPair kv : d.as<JsonObject>()) {
+      const char* key = kv.key().c_str();
+      JsonVariant v = kv.value();
+
+      if (strncmp(key, "motionRoi", 9) == 0) {
+        if (!v.is<int>()) { valid = false; errField = key; errMsg = "se esperaba un entero"; return false; }
+        int n = v.as<int>();
+        if (!strcmp(key, "motionRoiX")) rx = n;
+        else if (!strcmp(key, "motionRoiY")) ry = n;
+        else if (!strcmp(key, "motionRoiW")) rw = n;
+        else if (!strcmp(key, "motionRoiH")) rh = n;
+        else { valid = false; errField = key; errMsg = "campo desconocido"; return false; }
+        roiTouched = true;
+        touched = true;
+        continue;
+      }
+
+      if (v.is<const char*>()) {
+        if (!cfg::setString(candidate, key, v.as<const char*>())) {
+          valid = false; errField = key; errMsg = "valor fuera de rango"; return false;
+        }
+        if (!strcmp(key, "ssid") || !strcmp(key, "pass") || !strcmp(key, "hostname")) rb = true;
+        if (!strcmp(key, "authUser") || !strcmp(key, "authPass")) auth = true;
+        if (strncmp(key, "mqtt", 4) == 0) mqtt = true;
+        touched = true;
+        continue;
+      }
+
+      if (!v.is<int>()) { valid = false; errField = key; errMsg = "se esperaba un entero"; return false; }
       int n = v.as<int>();
-      if (!strcmp(key, "motionRoiX")) rx = n;
-      else if (!strcmp(key, "motionRoiY")) ry = n;
-      else if (!strcmp(key, "motionRoiW")) rw = n;
-      else if (!strcmp(key, "motionRoiH")) rh = n;
-      else return badField(req, key, "campo desconocido");
-      roiTouched = true;
-      continue;
+      if (cfg::applyVar(candidate, key, n)) {
+        if (strncmp(key, "mqtt", 4) == 0) mqtt = true;
+        touched = true;
+      } else if (!camera::isLiveVar(key)) {
+        valid = false; errField = key; errMsg = "variable o valor no valido"; return false;
+      }
     }
 
-    if (v.is<const char*>()) {
-      if (!cfg::setString(candidate, key, v.as<const char*>()))
-        return badField(req, key, "valor fuera de rango");
-      if (!strcmp(key, "ssid") || !strcmp(key, "pass") || !strcmp(key, "hostname"))
-        reboot = true;
-      if (!strcmp(key, "authUser") || !strcmp(key, "authPass"))
-        authTouched = true;
-      if (strncmp(key, "mqtt", 4) == 0) mqttTouched = true;
-      configTouched = true;
-      continue;
+    if (roiTouched && !cfg::setRoi(candidate, rx, ry, rw, rh)) {
+      valid = false; errField = "motionRoi"; errMsg = "ROI fuera de rango"; return false;
     }
+    if (!touched) return false;
 
-    if (!v.is<int>()) return badField(req, key, "se esperaba un entero");
-    int n = v.as<int>();
-    if (cfg::applyVar(candidate, key, n)) {
-      if (strncmp(key, "mqtt", 4) == 0) mqttTouched = true;
-      configTouched = true;
-    } else if (!camera::isLiveVar(key)) {
-      return badField(req, key, "variable o valor no valido");
-    }
-  }
+    live = candidate;
+    configTouched = true;
+    reboot = rb;
+    mqttTouched = mqtt;
+    authTouched = auth;
+    return true;
+  });
 
-  if (roiTouched && !cfg::setRoi(candidate, rx, ry, rw, rh))
-    return badField(req, "motionRoi", "ROI fuera de rango");
+  if (!valid) return badField(req, errField, errMsg);
 
-  // 2) Publicar y persistir la copia validada como una sola operación.
-  bool persisted = true;
-  if (configTouched) {
-    persisted = cfg::replace(candidate);
-    if (!persisted) {
-      JsonDocument r;
-      r["ok"] = false;
-      r["error"] = "no se pudo persistir la configuracion";
-      r["config_revision"] = cfg::revision();
-      return sendJson(req, r, 500);
-    }
+  if (configTouched && !persisted) {
+    JsonDocument r;
+    r["ok"] = false;
+    r["error"] = "no se pudo persistir la configuracion";
+    r["config_revision"] = cfg::revision();
+    return sendJson(req, r, 500);
   }
 
   // 3) Aplicar efectos. Los ajustes "live" del sensor no se persisten.

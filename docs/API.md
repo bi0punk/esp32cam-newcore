@@ -26,13 +26,13 @@ curl -c cookies.txt -H 'Content-Type: application/json' \
 curl -b cookies.txt http://<ip>/api/v1/status
 ```
 
-Códigos: `200` OK · `400` parámetro inválido · `401` no autorizado · `500` fallo interno · `503` sin slots de stream.
+Códigos: `200` OK · `400` parámetro inválido · `401` no autorizado · `429` demasiados intentos de login · `500` fallo interno · `503` sin slots de stream.
 
 ## Sesión
 
 | Método | Ruta | Cuerpo | Respuesta |
 |---|---|---|---|
-| POST | `/api/v1/login` | `{"user","pass"}` | `{"ok":true,"user","expires"}` + `Set-Cookie` |
+| POST | `/api/v1/login` | `{"user","pass"}` | `{"ok":true,"user","expires"}` + `Set-Cookie` · `401` credenciales · `429` + `Retry-After: 60` tras 10 fallos/minuto |
 | POST | `/api/v1/logout` | — | `{"ok":true}` + cookie caducada |
 
 ## Estado
@@ -119,7 +119,7 @@ y decidir entre migrar manualmente o ejecutar `reset si`.
 | `hmirror`, `vflip` | 0/1 | — |
 | `led_enabled` | 0/1 | — |
 | `led_intensity` | int | 0–255 |
-| `hostname` | string | 1–31 (requiere reinicio) |
+| `hostname` | string | 1–31, letras/números/guion (requiere reinicio) |
 | `ssid` | string | 1–32 (requiere reinicio) |
 | `pass` | string | 0–63 (requiere reinicio) |
 | `authUser` | string | 3–31 |
@@ -134,9 +134,9 @@ y decidir entre migrar manualmente o ejecutar `reset si`.
 | `mqttHost` | string | 0–63 |
 | `mqttPort` | int | 1–65535 |
 | `mqttUser`, `mqttPass` | string | ≤31 / ≤63 |
-| `mqttBase` | string | 1–31 |
+| `mqttBase` | string | 1–31, un nivel (`A-Za-z0-9_-`) |
 | `mqttDisc` | 0/1 | — |
-| `mqttDiscPrefix` | string | 1–31 |
+| `mqttDiscPrefix` | string | 1–31, un nivel (`A-Za-z0-9_-`) |
 | `mqttDevName` | string | 1–31 |
 | `mqttSnapInterval` | int | 0–3600 s |
 | `otaArduino` | 0/1 | experimental |
@@ -158,7 +158,9 @@ propietario del driver:
 | `frames`, `failures`, `error` | contadores y último diagnóstico |
 
 Los ajustes solicitados siguen en `config`; los efectivos permiten detectar una
-aplicación degradada. No se expone ningún puntero al driver.
+aplicación degradada. Si el sensor rechaza una resolución, la API revierte también
+el valor persistido para que `config.framesize` coincida con el efectivo. No se
+expone ningún puntero al driver.
 
 ## FrameHub
 

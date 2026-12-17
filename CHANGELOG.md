@@ -2,6 +2,30 @@
 
 Todas las versiones relevantes de **esp32cam-newcore**.
 
+## [2.1.2] — 2026-12-17
+
+### Corregido
+
+- **ROI de movimiento**: un `POST /api/v1/config` con solo `motionRoiX/Y/W/H`
+  (lo que envía el botón "Guardar ROI") se validaba pero no se persistía y la API
+  respondía `ok`. Ahora se publica y persiste; `verify.sh` incluye la regresión.
+- **Login**: eliminado el `delay(500)` que bloqueaba el servidor API en cada
+  intento fallido; se sustituye por un límite de 10 fallos/minuto con `429` y
+  `Retry-After: 60`.
+- **Vídeo tras proxy HTTPS**: la UI usa `/stream` en el mismo origen cuando se
+  sirve por HTTPS (evita contenido mixto y el puerto 81 no publicado).
+- **Configuración transaccional**: nuevo `cfg::update()` que ejecuta validación,
+  mutación y persistencia bajo el mismo lock; HTTP, MQTT y consola lo usan, y los
+  lectores de estado trabajan sobre `cfg::snapshot()`.
+- **Consola**: los comandos `wifi`, `host` y `auth` aplican los cambios de forma
+  atómica (antes un fallo parcial dejaba el primer campo aplicado).
+- **Primer arranque sin WiFi**: con SSID vacío el portal cautivo se abre en ~1 s
+  en lugar de esperar 45 s.
+- `mqttBase` y `mqttDiscPrefix` exigen un único nivel de topic (`A-Za-z0-9_-`);
+  `hostname` valida charset y guiones. Tests host ampliados.
+- README, CHANGELOG y `docs/API.md` actualizados; `check_secrets.py` escanea
+  también todos los blobs del historial de git.
+
 ## [2.1.1] — 2026-12-15
 
 ### Seguridad

@@ -301,67 +301,77 @@ static void onMessage(char* topic, uint8_t* payload, unsigned int len) {
     return;
   }
 
-  // Validar sobre una copia y publicar de forma atomica (igual que la API).
-  cfg::Data cand;
-  cfg::snapshot(cand);
   bool touched = false;
   bool cameraTouched = false;
 
-  if (d["led"].is<bool>()) {
-    bool on = d["led"].as<bool>();
-    if (on && cand.ledIntensity == 0) cand.ledIntensity = 200;
-    if (cfg::applyVar(cand, "led_enabled", on ? 1 : 0)) {
-      touched = true;
-      LOGF("[mqtt] led=%d", on);
-    }
-  }
+  // Validar y publicar de forma atomica (igual que la API).
+  bool persisted = cfg::update([&](cfg::Data& live) {
+    cfg::Data cand = live;
+    bool t = false, cam = false;
 
-  int res = d["resolution"] | -999;
-  if (res != -999) {
-    if (cfg::applyVar(cand, "framesize", res)) {
-      touched = true;
-      cameraTouched = true;
-      LOGF("[mqtt] resolucion=%d", res);
-    } else {
-      LOGF("[mqtt] resolucion invalida %d", res);
+    if (d["led"].is<bool>()) {
+      bool on = d["led"].as<bool>();
+      if (on && cand.ledIntensity == 0) cand.ledIntensity = 200;
+      if (cfg::applyVar(cand, "led_enabled", on ? 1 : 0)) {
+        t = true;
+        LOGF("[mqtt] led=%d", on);
+      }
     }
-  }
 
-  int q = d["quality"] | -999;
-  if (q != -999) {
-    if (cfg::applyVar(cand, "quality", q)) {
-      touched = true;
-      cameraTouched = true;
-      LOGF("[mqtt] calidad=%d", q);
-    } else {
-      LOGF("[mqtt] calidad invalida %d", q);
+    int res = d["resolution"] | -999;
+    if (res != -999) {
+      if (cfg::applyVar(cand, "framesize", res)) {
+        t = true; cam = true;
+        LOGF("[mqtt] resolucion=%d", res);
+      } else {
+        LOGF("[mqtt] resolucion invalida %d", res);
+      }
     }
-  }
 
-  int f = d["fps"] | -999;
-  if (f != -999) {
-    if (cfg::applyVar(cand, "fps", f)) {
-      touched = true;
-      LOGF("[mqtt] fps=%d", f);
-    } else {
-      LOGF("[mqtt] fps invalido %d", f);
+    int q = d["quality"] | -999;
+    if (q != -999) {
+      if (cfg::applyVar(cand, "quality", q)) {
+        t = true; cam = true;
+        LOGF("[mqtt] calidad=%d", q);
+      } else {
+        LOGF("[mqtt] calidad invalida %d", q);
+      }
     }
-  }
+
+    int f = d["fps"] | -999;
+    if (f != -999) {
+      if (cfg::applyVar(cand, "fps", f)) {
+        t = true;
+        LOGF("[mqtt] fps=%d", f);
+      } else {
+        LOGF("[mqtt] fps invalido %d", f);
+      }
+    }
+
+    if (!t) return false;
+    live = cand;
+    touched = t;
+    cameraTouched = cam;
+    return true;
+  });
 
   if (touched) {
-    if (!cfg::replace(cand)) {
+    if (!persisted) {
       LOGF("[mqtt] no se pudo persistir la configuracion");
     } else {
       if (cameraTouched) {
         camera::applyConfig();
         hub::invalidateSnapshot();
         camera::Status cs = camera::status();
-        cfg::Data cur;
-        cfg::snapshot(cur);
-        if (cs.ready && (int)cur.framesize != cs.framesize) {
-          cur.framesize = (uint8_t)cs.framesize;
-          cfg::replace(cur);
-          LOGF("[mqtt] resolucion rechazada; restaurada %d", cs.framesize);
+        if (cs.ready) {
+          bool restored = false;
+          cfg::update([&](cfg::Data& live) {
+            if ((int)live.framesize == cs.framesize) return false;
+            live.framesize = (uint8_t)cs.framesize;
+            restored = true;
+            return true;
+          });
+          if (restored) LOGF("[mqtt] resolucion rechazada; restaurada %d", cs.framesize);
         }
       }
       led::sync();
@@ -384,7 +394,8 @@ static void onMessage(char* topic, uint8_t* payload, unsigned int len) {
 void publishState() {
   if (!gClient.connected()) return;
 
-  cfg::Data& c = cfg::get();
+  cfg::Data c;
+  cfg::snapshot(c);
   hub::Stats h = hub::stats();
 
   JsonDocument d;

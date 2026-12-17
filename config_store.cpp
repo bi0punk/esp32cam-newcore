@@ -388,6 +388,26 @@ bool replace(const Data& d) {
   return ok;
 }
 
+bool update(const std::function<bool(Data&)>& fn) {
+  lock();
+  Data prev = g;
+  uint32_t prevRev = gRevision;
+  int prevSlot = gActiveSlot;
+  bool changed = fn(g);
+  if (!changed) {
+    unlock();
+    return true;
+  }
+  bool ok = saveLocked();
+  if (!ok) {
+    g = prev;
+    gRevision = prevRev;
+    gActiveSlot = prevSlot;
+  }
+  unlock();
+  return ok;
+}
+
 bool snapshot(Data& out) {
   lock();
   out = g;
